@@ -14,8 +14,8 @@ import path from "node:path";
 
 const held = new Map(); // lock file -> what this process wrote into it
 
-/** The lock file for a results file; none for a database that is not a file. */
-export const lockPath = (dbPath) => (dbPath === ":memory:" ? null : `${dbPath}.lock`);
+/** The lock file for a results file; none for a database that is not a file, or for no database. */
+export const lockPath = (dbPath) => (!dbPath || dbPath === ":memory:" ? null : `${dbPath}.lock`);
 
 /** Thrown when someone else holds the lock. `holder` is { pid, via, sweep, startedAt }; `file` is the lock file. */
 export class LockHeld extends Error {

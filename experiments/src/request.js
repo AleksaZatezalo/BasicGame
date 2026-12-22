@@ -127,6 +127,13 @@ export function parseRequest(raw, { experiment = EXPERIMENT, cores = os.availabl
   return { resume: null, name, preset, seeds, generations, axes, procs, cells, runs, totalGenerations };
 }
 
+/** The smallest request that parses to `parsed`: what the server hands the runner, so that what runs is what it checked. */
+export function toRequest(parsed) {
+  if (parsed.resume !== null) return { resume: parsed.resume, procs: parsed.procs };
+  const { name, preset, seeds, generations, axes, procs } = parsed;
+  return { name, preset, seeds, generations, axes, procs };
+}
+
 const wireAxes = (axes) => ({ killerGain: [...axes.killerGain], meanPartnershipSeconds: axes.meanPartnershipSeconds.map((v) => (v === Infinity ? "never" : v)) });
 
 /** What a page needs to offer the choices and to say what each will cost, with "never" in place of Infinity: the presets as they will run, the grid, the limits. */

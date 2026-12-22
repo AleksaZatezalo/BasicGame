@@ -83,16 +83,17 @@ export async function runRequest({ request, dbPath, signal = null, log = () => {
 
 if (process.send) {
   const abort = new AbortController();
-  let signals = 0;
-  for (const signal of ["SIGINT", "SIGTERM"]) {
-    process.on(signal, () => {
-      if (++signals > 1) process.exit(130);
-      abort.abort();
-    });
-  }
+  // Winding up is one request, however it is made (a stop, a signal, a server that has gone). Asked again while it is
+  // under way, by a signal, the runner goes at once: that is how the server ends one that is taking too long.
+  let winding = false;
+  const wind = () => {
+    winding = true;
+    abort.abort();
+  };
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => (winding ? process.exit(130) : wind()));
   // A server that has gone leaves nobody to report to: wind up, and if that takes too long, go.
   process.on("disconnect", () => {
-    abort.abort();
+    wind();
     setTimeout(() => process.exit(1), EXPERIMENT.control.stopSeconds * 1000).unref();
   });
 
@@ -102,7 +103,7 @@ if (process.send) {
   let begun = false;
   let started = false;
   process.on("message", async (message) => {
-    if (message?.type === "stop") return abort.abort();
+    if (message?.type === "stop") return wind();
     if (message?.type !== "run" || begun) return;
     begun = true;
     try {

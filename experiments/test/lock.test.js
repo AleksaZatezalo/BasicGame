@@ -63,6 +63,8 @@ test("a database that is not a file has no lock to take", () => {
   const b = acquireLock(":memory:", { sweep: "y" });
   assert.equal(holderOf(":memory:"), null);
   assert.equal(lockPath(":memory:"), null);
+  assert.deepEqual([lockPath(null), lockPath(undefined), lockPath("")], [null, null, null]);
+  assert.equal(holderOf(null), null);
   a.release();
   b.release();
 });

@@ -15,9 +15,9 @@ export function consoleLogger(level, message) {
 
 /**
  * Compose everything. `env` is the result of loadEnv(); tests pass their own (a temporary
- * database, port 0, few sandbox processes).
+ * database, port 0, few sandbox processes), and may say what to start sweeps with (`labRunner`).
  */
-export async function createServer({ env, config = CONFIG, log = consoleLogger }) {
+export async function createServer({ env, config = CONFIG, log = consoleLogger, labRunner }) {
   // Decide who the house bots are first: a name that isn't an example stops startup before anything is opened.
   const { examples, problems } = loadExamples(env.examplesDir);
   if (problems.length > 0) log("warn", `examples with problems: ${problems.join("; ")}`);
@@ -62,7 +62,7 @@ export async function createServer({ env, config = CONFIG, log = consoleLogger }
 
   const server = http.createServer();
   const ws = attachWebSocket({ server, host, store, config, trustProxy: env.trustProxy, log });
-  const app = createApp({ store, host, validator, ws, env, config, log });
+  const app = createApp({ store, host, validator, ws, env, config, log, labRunner });
   server.on("request", app);
 
   try {
@@ -101,7 +101,7 @@ export async function createServer({ env, config = CONFIG, log = consoleLogger }
         server.close(resolve);
         server.closeAllConnections();
       });
-      app.locals.stop();
+      await app.locals.stop();
       await host.stop();
       validator.close();
       store.close();

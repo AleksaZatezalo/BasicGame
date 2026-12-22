@@ -22,6 +22,7 @@ import { loadDocs, loadExamples, templateContext } from "./docs.js";
 import { GameError } from "./game.js";
 import { HttpError } from "./http-error.js";
 import { createLab } from "./lab.js";
+import { createLabRunner } from "./lab-runner.js";
 import { strategyKey } from "./sandbox/pool.js";
 import { Limiter } from "./ratelimit.js";
 
@@ -45,8 +46,9 @@ const json = (text, fallback) => {
 /**
  * The HTTP API and, when the web app has been built, the web app itself.
  * `validator` is a SandboxPool used for upload checks (the game has its own pool).
+ * `labRunner` is for tests: what to start sweeps with instead of the real runner (see lab-runner.js).
  */
-export function createApp({ store, host, validator, ws, env, config, log = () => {} }) {
+export function createApp({ store, host, validator, ws, env, config, log = () => {}, labRunner: labRunnerOptions = {} }) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", env.trustProxy || false);
@@ -62,6 +64,7 @@ export function createApp({ store, host, validator, ws, env, config, log = () =>
     admin: new Limiter({ max: 600, windowMs: HOUR }),
     lab: new Limiter({ max: 300, windowMs: 60_000 }),
     labHeavy: new Limiter({ max: 60, windowMs: 60_000 }),
+    labRun: new Limiter({ max: 30, windowMs: HOUR }),
   };
   app.locals.limiters = limiters;
 
@@ -74,6 +77,7 @@ export function createApp({ store, host, validator, ws, env, config, log = () =>
   const byAccount = (req) => `a${req.account.id}`;
 
   const lab = createLab({ dbPath: env.labDbPath ?? null, log, limits: { light: limit("lab", byIp), heavy: limit("labHeavy", byIp) } });
+  const labRunner = createLabRunner({ dbPath: env.labDbPath ?? null, log, ...labRunnerOptions });
 
   app.use((req, res, next) => {
     res.set({
@@ -364,6 +368,20 @@ export function createApp({ store, host, validator, ws, env, config, log = () =>
     res.json({ bots: host.setBotCount(req.params.slug, req.body?.count) });
   });
 
+  // Run the experiment. The admin starts a sweep, watches it and stops it; it runs in a process of its own (lab-runner.js),
+  // one at a time. The results it makes are read through the public routes below, which stay read-only.
+  app.get("/api/admin/lab/runner", needAdmin, limit("lab", byAccount), (req, res) => {
+    res.json(labRunner.status());
+  });
+
+  app.post("/api/admin/lab/start", needAdmin, limit("labRun", byAccount), async (req, res) => {
+    res.status(202).json(await labRunner.start(req.body));
+  });
+
+  app.post("/api/admin/lab/stop", needAdmin, limit("labRun", byAccount), (req, res) => {
+    res.json(labRunner.stop());
+  });
+
   // ---- the experiment's results (public, read-only) -------------------------------------------
 
   app.use("/api/lab", lab.router);
@@ -409,9 +427,11 @@ export function createApp({ store, host, validator, ws, env, config, log = () =>
     res.status(500).json({ error: "Something went wrong on the server." });
   });
 
-  app.locals.stop = () => {
+  // Stops what the app started. A sweep that is running is wound up first, so that it keeps what it has stored.
+  app.locals.stop = async () => {
     for (const limiter of Object.values(limiters)) limiter.stop();
     lab.stop();
+    await labRunner.shutdown();
   };
   return app;
 }

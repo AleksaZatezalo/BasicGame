@@ -308,6 +308,19 @@ test("asked to stop it winds up at once, keeps what is stored, leaves no process
   assert.equal(sweep.progress.runs, 4);
 });
 
+test("a signal asks it to wind up like a stop does, and the sweep is kept to be taken up again", { timeout: 120_000 }, async () => {
+  const db = fresh();
+  const r = start({ preset: "smoke", name: "signalled", seeds: 1, generations: 40, procs: 2 }, db);
+  await r.waitFor("started");
+  await until(() => children(r.child.pid).length === 2);
+  r.child.kill("SIGTERM");
+  const done = await r.waitFor("done");
+  assert.equal(done.outcome, "stopped");
+  assert.deepEqual(await r.exited, { code: 0, signal: null });
+  assert.equal(fs.existsSync(lockPath(db)), false);
+  assert.equal(sweepsIn(db)[0].progress.complete, false);
+});
+
 test("when the server goes away the runner stops by itself, and takes its workers and its lock with it", { timeout: 120_000 }, async () => {
   const db = fresh();
   const r = start({ preset: "smoke", name: "orphan", seeds: 1, generations: 40, procs: 4 }, db);

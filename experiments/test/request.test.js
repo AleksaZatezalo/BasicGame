@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { CONFIG, EXPERIMENT } from "@arena/shared";
 import { World } from "@arena/engine";
 import { defaultProcs } from "../src/presets.js";
-import { describeOptions, NAME_PATTERN, parseRequest, RequestError } from "../src/request.js";
+import { describeOptions, NAME_PATTERN, parseRequest, RequestError, toRequest } from "../src/request.js";
 import { planSweep } from "../src/sweep.js";
 
 const CORES = 8;
@@ -235,4 +235,17 @@ test("the control settings can be used: whole numbers, and a priority the system
   const { niceness, ...counts } = EXPERIMENT.control;
   for (const [key, value] of Object.entries(counts)) assert.ok(Number.isInteger(value) && value >= (key === "spareCores" ? 0 : 1), `${key} is ${value}`);
   assert.ok(Number.isInteger(niceness) && niceness >= 0 && niceness <= 19, "a niceness that only gives way, never takes more");
+});
+
+test("what is handed on is a request that parses to the same thing, so what runs is what was checked", () => {
+  for (const raw of [{ preset: "pilot" }, { preset: "smoke", name: "s2", seeds: 3, generations: 2, procs: 2 }, { name: "own", seeds: 2, generations: 3, axes: { killerGain: [0.5, 0], meanPartnershipSeconds: ["never", 30] } }, { resume: "pilot", procs: 3 }]) {
+    const parsed = parse(raw);
+    const handed = toRequest(parsed);
+    assert.deepEqual(parse(handed), parsed, JSON.stringify(raw));
+    assert.deepEqual(toRequest(parse(handed)), handed);
+  }
+  assert.deepEqual(toRequest(parse({ resume: "pilot" })), { resume: "pilot", procs: CORES - EXPERIMENT.control.spareCores });
+  assert.deepEqual(Object.keys(toRequest(parse({ preset: "smoke" }))), ["name", "preset", "seeds", "generations", "axes", "procs"], "and nothing that was worked out from it");
+  const sent = structuredClone(toRequest(parse({ name: "own", seeds: 1, generations: 1, axes: { meanPartnershipSeconds: ["never"] } })));
+  assert.deepEqual(sent.axes.meanPartnershipSeconds, [Infinity], "it survives the channel between the processes, which JSON would not");
 });

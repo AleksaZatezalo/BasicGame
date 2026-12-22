@@ -45,8 +45,8 @@ export async function until(fn, { timeout = 10_000, every = 50, message = "condi
   }
 }
 
-/** A real server on an ephemeral port with a throwaway database. */
-export async function startTestServer({ env = {}, config = {}, logs = [] } = {}) {
+/** A real server on an ephemeral port with a throwaway database. `labRunner` says what to start sweeps with (see lab-runner.js). */
+export async function startTestServer({ env = {}, config = {}, logs = [], labRunner } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "arena-test-"));
   const fullEnv = {
     port: 0,
@@ -66,13 +66,14 @@ export async function startTestServer({ env = {}, config = {}, logs = [] } = {})
     env: fullEnv,
     config: merge(CONFIG, config),
     log: (level, message) => logs.push(`${level}: ${message}`),
+    labRunner,
   });
   await server.ready;
   const close = async () => {
     await server.close();
     fs.rmSync(dir, { recursive: true, force: true });
   };
-  return { ...server, close, logs };
+  return { ...server, close, logs, env: fullEnv, dir };
 }
 
 /** fetch with a cookie jar for one user. */
