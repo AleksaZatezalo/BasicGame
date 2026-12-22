@@ -11,6 +11,9 @@ import { defaultProcs, presetAxes } from "./presets.js";
 import { gitInfo, hashOf } from "./store.js";
 
 export { defaultProcs, presetAxes };
+
+/** A partnership length as a word or a number to read: "never" for one that does not end. */
+export const lengthText = (seconds) => (seconds === Infinity ? "never" : String(seconds));
 export const SCHEMA = 1;
 
 const plain = (value) => JSON.parse(JSON.stringify(value, (k, v) => (typeof v === "number" && !Number.isFinite(v) ? `${v}` : v)), (k, v) => (v === "Infinity" ? Infinity : v === "-Infinity" ? -Infinity : v));
@@ -138,7 +141,7 @@ export async function runSweep({ store, plan, procs = defaultProcs(), signal = n
     while (!aborted && next < pending.length) {
       const run = pending[next++];
       await play(run);
-      if (!aborted) log(`run ${finished + failed.length}/${pending.length} done: killerGain ${run.killerGain}, meanPartnership ${run.meanPartnership}, seed ${run.seed}`);
+      if (!aborted) log(`run ${finished + failed.length}/${pending.length} done: killerGain ${run.killerGain}, meanPartnership ${lengthText(run.meanPartnership)}, seed ${run.seed}`);
     }
   };
   await Promise.all(Array.from({ length: Math.min(procs, pending.length) }, lane));

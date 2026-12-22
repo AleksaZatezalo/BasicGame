@@ -26,8 +26,9 @@ const wireFailure = (f) => ({ seed: f.seed, killerGain: f.killerGain, meanPartne
 /**
  * { start(request), stop(), status(), shutdown() }. `dbPath` is the results file. `entry` is the runner's script, which tests replace.
  * start() resolves once the runner has said that it has begun, and throws an HttpError that says why not otherwise.
+ * `onChange()` is called when the results file has changed under the readers: a sweep has been made in it, and the runner has gone.
  */
-export function createLabRunner({ dbPath, log = () => {}, experiment = EXPERIMENT, entry = RUNNER_ENTRY, cores = os.availableParallelism(), now = () => new Date() }) {
+export function createLabRunner({ dbPath, log = () => {}, onChange = () => {}, experiment = EXPERIMENT, entry = RUNNER_ENTRY, cores = os.availableParallelism(), now = () => new Date() }) {
   const { control } = experiment;
   const options = describeOptions({ experiment, cores });
   let phase = "idle"; // idle, starting (forked, not yet heard from), running, stopping
@@ -131,6 +132,7 @@ export function createLabRunner({ dbPath, log = () => {}, experiment = EXPERIMEN
           current = null;
           phase = "idle";
         }
+        onChange();
         resolve();
       };
       proc.once("exit", finish);
@@ -145,6 +147,7 @@ export function createLabRunner({ dbPath, log = () => {}, experiment = EXPERIMEN
         current = { ...m.sweep, startedAt: stamp() };
         if (phase === "starting") phase = "running";
         log("info", `lab: sweep "${m.sweep?.name}" started from the website`);
+        onChange();
         settle(null);
       } else if (m?.type === "rejected") {
         refusal = new HttpError(Number.isInteger(m.status) ? m.status : 500, String(m.message ?? "The sweep could not be started."));

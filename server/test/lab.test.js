@@ -12,8 +12,8 @@ import { cellDetail, listSweeps, sweepSummary } from "@arena/experiments/aggrega
 import { LabStore } from "@arena/experiments/store";
 import { createLab } from "../src/lab.js";
 import { HttpError } from "../src/http-error.js";
-import { GENERATIONS, makeLabFile, makeOldLabFile } from "./labfixture.js";
-import { startTestServer } from "./helpers.js";
+import { GENERATIONS, makeLabFile, makeOldLabFile, storeGeneration } from "./labfixture.js";
+import { startTestServer, until } from "./helpers.js";
 
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "arena-lab-"));
 // What the API turns the aggregate's answer into on the way: Infinity, which JSON cannot hold, becomes "never".
@@ -257,6 +257,53 @@ test("requests for the same thing at the same moment are one query, and its answ
       assert.equal(lab.stats().queries, 3, "and an answer is not kept for long");
     },
     { options: { now: () => clock } },
+  );
+});
+
+test("what is kept of the results is dropped when the server says that they have changed, and an answer that was on its way then is not kept", async () => {
+  let clock = 5_000;
+  await withLab(
+    async ({ get, lab, file }) => {
+      makeLabFile(file, { finished: 1, partial: 0 });
+      const done = async () => (await get("/api/lab/sweeps")).data.sweeps[0].progress.generationsDone;
+      const before = await done();
+      storeGeneration(file);
+      assert.equal(await done(), before, "kept for a moment, as for any reader: nothing has said that the file changed");
+      lab.changed();
+      assert.equal(await done(), before + 1, "asked again once it has been said");
+      storeGeneration(file, 1);
+      assert.equal(await done(), before + 1, "and that answer is kept, as any is");
+      clock += 3_000;
+      assert.equal(await done(), before + 2, "until it is old");
+    },
+    { make: false, options: { now: () => clock } },
+  );
+
+  // With a question on its way when it is said: whoever asked is answered, but that is the file as it was.
+  await withLab(
+    async ({ get, lab }) => {
+      const n = async () => (await get("/api/lab/sweeps")).data.n;
+      assert.equal(await n(), 0);
+      assert.equal(await n(), 0, "kept");
+      lab.changed();
+      const onItsWay = get("/api/lab/sweeps");
+      await until(() => lab.stats().queries === 2, { message: "the second question to be on its way" });
+      lab.changed();
+      assert.equal((await onItsWay).data.n, 1, "the question that was on its way is answered");
+      assert.equal(await n(), 2, "but its answer is not kept for a later question: it was asked before the change");
+      assert.equal(await n(), 2, "(a later answer is)");
+
+      lab.changed();
+      const early = get("/api/lab/sweeps");
+      await until(() => lab.stats().queries === 4, { message: "the fourth question to be on its way" });
+      lab.changed();
+      const late = get("/api/lab/sweeps");
+      const [a, b] = await Promise.all([early, late]);
+      assert.equal(a.data.n, 3);
+      assert.equal(b.data.n, 4, "and a question asked after the change does not wait on one asked before it");
+      assert.equal(lab.stats().queries, 5);
+    },
+    { options: { workerFile: new URL("./slow-lab-worker.js", import.meta.url) } },
   );
 });
 

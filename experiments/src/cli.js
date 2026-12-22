@@ -7,7 +7,7 @@ import { listSweeps, METRICS, sweepSummary } from "./aggregate.js";
 import { acquireLock, LockHeld } from "./lock.js";
 import { initialLabels } from "./population.js";
 import { defaultDbPath, openStore } from "./store.js";
-import { defaultProcs, planSweep, runSweep, simulationPart } from "./sweep.js";
+import { defaultProcs, lengthText, planSweep, runSweep, simulationPart } from "./sweep.js";
 
 const USAGE = `Usage: lab <command> [options]
 
@@ -113,7 +113,7 @@ async function sweep(flags) {
     lock.release();
   }
   console.log(`${result.aborted ? "stopped" : "finished"} after ${duration((Date.now() - t0) / 1000)}: ${result.finished} runs completed in this session${result.failed.length ? `, ${result.failed.length} failed` : ""}`);
-  for (const f of result.failed) console.error(`  failed: killerGain ${f.killerGain}, meanPartnership ${f.meanPartnership}, seed ${f.seed}: ${f.message}`);
+  for (const f of result.failed) console.error(`  failed: killerGain ${f.killerGain}, meanPartnership ${lengthText(f.meanPartnership)}, seed ${f.seed}: ${f.message}`);
   return result.failed.length > 0 ? 1 : result.aborted ? 130 : 0;
 }
 

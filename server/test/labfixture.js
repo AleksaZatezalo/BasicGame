@@ -56,3 +56,15 @@ export function makeOldLabFile(file) {
   store.db.exec("PRAGMA user_version = 1");
   store.close();
 }
+
+/** One more generation stored in the first run that has not finished, as a sweep that is writing to the file would: `generation` is which. */
+export function storeGeneration(file, generation = 0) {
+  const store = new LabStore(file);
+  try {
+    const run = store.pendingRuns(1)[0];
+    const stats = { strategies: NAMES.map(() => ({ count: POP / 4, fitness: 100, deaths: 0, kills: 0, betrayals: 0, giftsGiven: 0, giftsRepaid: 0, ejects: 0, foodIncome: 0, giftIncome: 0, killIncome: 0 })), partnerships: [], separations: 0 };
+    store.recordGeneration(run.id, generation, stats, [0]);
+  } finally {
+    store.close();
+  }
+}

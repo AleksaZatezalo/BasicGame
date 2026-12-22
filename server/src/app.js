@@ -77,7 +77,7 @@ export function createApp({ store, host, validator, ws, env, config, log = () =>
   const byAccount = (req) => `a${req.account.id}`;
 
   const lab = createLab({ dbPath: env.labDbPath ?? null, log, limits: { light: limit("lab", byIp), heavy: limit("labHeavy", byIp) } });
-  const labRunner = createLabRunner({ dbPath: env.labDbPath ?? null, log, ...labRunnerOptions });
+  const labRunner = createLabRunner({ dbPath: env.labDbPath ?? null, log, onChange: () => lab.changed(), ...labRunnerOptions });
 
   app.use((req, res, next) => {
     res.set({

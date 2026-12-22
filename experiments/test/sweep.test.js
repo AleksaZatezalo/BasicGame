@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { CONFIG, EXPERIMENT } from "@arena/shared";
 import { LabStore, hashOf } from "../src/store.js";
-import { planSweep, runSweep, simulationPart } from "../src/sweep.js";
+import { lengthText, planSweep, runSweep, simulationPart } from "../src/sweep.js";
 import { playRun } from "../src/worker.js";
 
 const ENGINE = { ...CONFIG, world: { ...CONFIG.world, width: 600, height: 600, patches: 6 } };
@@ -175,6 +175,17 @@ test("a sweep is not continued with a different config, and a note is made when 
   await run(store, tiny("s", { seeds: 1 }), { git: { commit: "b".repeat(40), dirty: true }, log: (line) => notes.push(line) });
   assert.ok(notes.some((n) => n.includes("started at commit aaaaaaaaaa") && n.includes("now at bbbbbbbbbb")), notes.join("\n"));
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM sweeps").get().n, 1);
+});
+
+test("a partnership that never ends is called never in what a sweep says, as everywhere else, and not Infinity", async () => {
+  assert.deepEqual([15, 0.5, Infinity].map(lengthText), ["15", "0.5", "never"]);
+  const notes = [];
+  await run(new LabStore(":memory:"), tiny("s", { seeds: 1 }), { log: (line) => notes.push(line) });
+  const done = notes.filter((n) => /^run \d+\/\d+ done/.test(n));
+  assert.equal(done.length, 4);
+  assert.ok(done.some((n) => /meanPartnership never, seed 1$/.test(n)), done.join("\n"));
+  assert.ok(done.some((n) => /meanPartnership 10, seed 1$/.test(n)));
+  assert.ok(!notes.some((n) => /Infinity/.test(n)));
 });
 
 test("a sweep with more seeds is a new sweep, and leaves the old one as it was", async () => {

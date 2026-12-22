@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { EXPERIMENT } from "@arena/shared";
 import { client, register, sleep, startTestServer, until } from "./helpers.js";
+import { makeLabFile, storeGeneration } from "./labfixture.js";
 
 const FAKE = fileURLToPath(new URL("./fake-lab-runner.js", import.meta.url));
 const LOCKER = fileURLToPath(new URL("../../experiments/test/lock-runner.js", import.meta.url));
@@ -75,6 +76,28 @@ test("the runner tells the admin what it may be asked for: the presets as they r
     assert.equal(o.cores, os.availableParallelism());
     assert.equal(o.defaultProcs, Math.max(1, os.availableParallelism() - EXPERIMENT.control.spareCores));
     assert.equal(JSON.stringify(res.data).includes(srv.env.labDbPath), false, "no path of the server's is in what it says");
+  } finally {
+    await srv.close();
+  }
+});
+
+test("the results are read afresh once a sweep has begun and once its runner has gone, whatever was kept of them a moment before", { timeout: 60_000 }, async () => {
+  const srv = await startTestServer({ labRunner: fake() });
+  try {
+    const { c } = await register(srv.url, "boss");
+    const file = srv.env.labDbPath;
+    makeLabFile(file, { finished: 1, partial: 0 });
+    const done = async () => (await c.get("/api/lab/sweeps")).data.sweeps[0].progress.generationsDone;
+    const before = await done();
+    storeGeneration(file, 0);
+    assert.equal(await done(), before, "a reader is given what was kept for a moment, for the page's sake");
+    assert.equal((await c.post(START, { preset: "smoke", name: "waits" })).status, 202);
+    assert.equal(await done(), before + 1, "but not once the runner has begun: what it makes in the file is to be seen");
+    storeGeneration(file, 1);
+    assert.equal(await done(), before + 1, "and then it is kept again");
+    assert.equal((await c.post(STOP, {})).status, 200);
+    await idle(c);
+    assert.equal(await done(), before + 2, "not once the runner has gone either: the last of what it stored is on the page at once");
   } finally {
     await srv.close();
   }

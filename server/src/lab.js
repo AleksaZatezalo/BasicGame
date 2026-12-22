@@ -4,7 +4,8 @@
 //
 // The arena's game loop runs on this thread and a query on a full sweep takes a good fraction of a second, so the
 // queries run in a worker thread (lab-worker.js). Identical requests made at the same moment share one query, and its
-// answer is kept for a couple of seconds, so a few open tabs cost no more than one.
+// answer is kept for a couple of seconds, so a few open tabs cost no more than one. When the server itself changes what is in
+// the file (it starts a sweep, or its runner ends) it says so with changed(), and nothing kept is served after that.
 
 import { Worker } from "node:worker_threads";
 import { Router } from "express";
@@ -38,8 +39,9 @@ function parseLength(text) {
  * The routes (`router`, to be mounted at /api/lab) and `stop()`. `dbPath` is the results file, which need not exist yet.
  * `limits` are middlewares for the light routes and for the ones that run a real query.
  */
-export function createLab({ dbPath, log = () => {}, limits = {}, now = Date.now }) {
+export function createLab({ dbPath, log = () => {}, limits = {}, now = Date.now, workerFile = new URL("./lab-worker.js", import.meta.url) }) {
   let worker = null;
+  let epoch = 0; // how many times changed() has been said, so that an answer to a question asked before it is not kept
   let nextId = 1;
   let queries = 0; // how many have gone to the worker, which tests count
   const waiting = new Map(); // request id -> { resolve, reject, timer }
@@ -56,7 +58,7 @@ export function createLab({ dbPath, log = () => {}, limits = {}, now = Date.now 
 
   function thread() {
     if (worker) return worker;
-    const w = new Worker(new URL("./lab-worker.js", import.meta.url), { workerData: { dbPath } });
+    const w = new Worker(workerFile, { workerData: { dbPath } });
     w.unref();
     w.on("message", (m) => {
       if (m.log) return log(m.log.level, m.log.message);
@@ -86,6 +88,7 @@ export function createLab({ dbPath, log = () => {}, limits = {}, now = Date.now 
     if (hit && now() - hit.at < KEEP_MS) return Promise.resolve(hit.value);
     if (inflight.has(key)) return inflight.get(key);
     if (waiting.size >= MAX_PENDING) return Promise.reject(new HttpError(503, "The results are busy. Try again in a moment."));
+    const asked = epoch;
     const promise = new Promise((resolve, reject) => {
       const id = nextId++;
       const timer = setTimeout(() => {
@@ -97,13 +100,15 @@ export function createLab({ dbPath, log = () => {}, limits = {}, now = Date.now 
       thread().postMessage({ id, op, args });
     }).then(
       (value) => {
-        inflight.delete(key);
-        kept.set(key, { at: now(), value });
-        if (kept.size > KEEP_MAX) kept.delete(kept.keys().next().value);
+        if (inflight.get(key) === promise) inflight.delete(key);
+        if (asked === epoch) {
+          kept.set(key, { at: now(), value });
+          if (kept.size > KEEP_MAX) kept.delete(kept.keys().next().value);
+        }
         return value;
       },
       (error) => {
-        inflight.delete(key);
+        if (inflight.get(key) === promise) inflight.delete(key);
         throw error;
       },
     );
@@ -135,6 +140,12 @@ export function createLab({ dbPath, log = () => {}, limits = {}, now = Date.now 
   return {
     router,
     stats: () => ({ queries }),
+    /** The file has been written to by something the server knows about: no answer kept, or on its way, is to be taken for how it is now. */
+    changed() {
+      epoch++;
+      kept.clear();
+      inflight.clear();
+    },
     stop() {
       fail(new HttpError(503, "The server is shutting down."));
       worker?.terminate();
