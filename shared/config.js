@@ -99,6 +99,7 @@ export const CONFIG = deepFreeze({
   // gift costs, how long the cooldown is, how heavy a cell must be to eat another) is read from them.
   lab: {
     strategies: ["ALLC", "ALLD", "TFT", "BETRAYER"], // in this order everywhere: tables, charts, the database
+    roles: { reciprocator: "TFT", betrayer: "BETRAYER" }, // the two that the question is about: whose share is "reciprocity survival", and who eats partners
     population: 100, // players per generation, shared equally by the strategies at the start
     generationSeconds: 300, // simulated seconds per generation; nobody respawns
     startMass: 100, // every player starts every generation with this mass, at a random place

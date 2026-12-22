@@ -89,7 +89,7 @@ export function runGeneration({ config, seed, generation, counts, policies = POL
     ran = tick + 1;
     for (const p of world.players.values()) massSum[p.meta] += p.lastMass;
     observer?.tick(world, tick);
-    if (tick % config.decisionEvery === 0) drain();
+    drain(); // every tick, so that an observer sees separations and deaths in the order they happened
     if (world.players.size === 0) break;
   }
   drain();
@@ -140,10 +140,12 @@ export function nextCounts({ strategies, labels, fitness, mutationRate, rng }) {
 /**
  * Run generations `from` to `generations - 1`, starting from `counts` (the equal split when omitted).
  * Calls `onGeneration(record)` after each; the record holds the counts the generation started with, its
- * result, and the counts it handed on. Because a generation depends only on the seed, its number and the counts
- * it starts with, a run stopped after generation g can be continued from g + 1 with the `next` counts it recorded.
+ * result (and the observer, if `makeObserver(generation)` made one), and the counts it handed on. Because a
+ * generation depends only on the seed, its number and the counts it starts with, a run stopped after generation g
+ * can be continued from g + 1 with the `next` counts it recorded. Pass `collect: false` to get nothing back,
+ * which keeps a long run from holding on to every world it has played.
  */
-export function evolve({ config, seed, generations, from = 0, counts = null, policies = POLICIES, makeObserver = null, onGeneration = null }) {
+export function evolve({ config, seed, generations, from = 0, counts = null, policies = POLICIES, makeObserver = null, onGeneration = null, collect = true }) {
   const { lab } = config;
   let current = counts ?? initialCounts(lab.population, lab.strategies);
   const records = [];
@@ -158,7 +160,7 @@ export function evolve({ config, seed, generations, from = 0, counts = null, pol
       rng: mulberry32(generationSeeds(seed, generation).select),
     });
     const record = { generation, counts: current, next, result, observer };
-    records.push(record);
+    if (collect) records.push(record);
     onGeneration?.(record);
     current = next;
   }
