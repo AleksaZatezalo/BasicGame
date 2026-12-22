@@ -103,6 +103,15 @@ test("when a blob is eaten, the post-mortem names who ate it", { timeout: 90_000
     );
     assert.ok(row.mass > 150, `the winner took the loser's mass: ${row.mass}`);
 
+    // the dashboard credits the kill to the winner's strategy and the death to the loser's
+    const dashboard = srv.host.dashboard(300_000);
+    const rowOf = (who) => dashboard.rows.find((r) => r.kind === "player" && r.owner === who.account.handle);
+    assert.equal(rowOf(winner).kills, 1);
+    assert.equal(rowOf(winner).deaths, 0);
+    assert.equal(rowOf(loser).deaths, 1);
+    assert.equal(rowOf(loser).kills, 0);
+    assert.deepEqual(rowOf(loser).eatenBy, { name: "Chaser", count: 1 });
+
     await sleep(500);
     srv.host.worker.postMessage({ type: "kill", playerId: (await stateOf(winner)).playerId });
     await until(async () => (await stateOf(winner)).status === "idle");

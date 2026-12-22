@@ -16,7 +16,12 @@ CREATE TABLE IF NOT EXISTS accounts (
   pw_salt BLOB NOT NULL,
   pw_hash BLOB NOT NULL,
   api_token TEXT NOT NULL UNIQUE,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  is_admin INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
@@ -74,7 +79,18 @@ export class Store {
     this.db.exec("PRAGMA foreign_keys = ON");
     this.db.exec("PRAGMA busy_timeout = 3000");
     this.db.exec(SCHEMA);
+    this.migrate();
     this.q = new Map();
+  }
+
+  // Changes to tables that an older version of the server created. Each one runs once.
+  migrate() {
+    const accountColumns = this.db.prepare("PRAGMA table_info(accounts)").all().map((c) => c.name);
+    if (!accountColumns.includes("is_admin")) {
+      this.db.exec("ALTER TABLE accounts ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0");
+      // The first account ever registered is the admin, so an arena that predates the role gets one too.
+      this.db.exec("UPDATE accounts SET is_admin = 1 WHERE id = (SELECT MIN(id) FROM accounts)");
+    }
   }
 
   prepare(sql) {
@@ -118,15 +134,24 @@ export class Store {
 
   // ---- accounts and sessions ------------------------------------------------------------------
 
+  // The first account in an empty database is the admin. It is decided inside the one statement, so
+  // two sign-ups at the same moment can't both get it.
   createAccount({ handle, salt, hash, token }) {
-    const r = this.prepare("INSERT INTO accounts (handle, pw_salt, pw_hash, api_token, created_at) VALUES (?, ?, ?, ?, ?)").run(
-      handle,
-      salt,
-      hash,
-      token,
-      Date.now(),
-    );
+    const r = this.prepare(
+      `INSERT INTO accounts (handle, pw_salt, pw_hash, api_token, created_at, is_admin)
+       VALUES (?, ?, ?, ?, ?, CASE WHEN EXISTS (SELECT 1 FROM accounts) THEN 0 ELSE 1 END)`,
+    ).run(handle, salt, hash, token, Date.now());
     return num(r.lastInsertRowid);
+  }
+
+  // ---- settings -------------------------------------------------------------------------------
+
+  getSetting(key) {
+    return this.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value ?? null;
+  }
+
+  setSetting(key, value) {
+    this.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(key, value);
   }
 
   accountByHandle(handle) {

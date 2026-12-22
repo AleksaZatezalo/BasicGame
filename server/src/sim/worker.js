@@ -34,7 +34,7 @@ function spawn(msg) {
     return;
   }
   const player = world.addPlayer({ name: msg.name, owner: msg.owner, bot: msg.bot });
-  runtimes.add(player.id, { strategy: msg.strategy, name: msg.name, owner: msg.owner, bot: msg.bot });
+  runtimes.add(player.id, { strategy: msg.strategy, name: msg.name, owner: msg.owner, bot: msg.bot }).statKey = msg.key ?? null; // the host's name for the strategy, handed back with each kill
   post({ type: "spawned", requestId: msg.requestId, playerId: player.id, name: msg.name, owner: msg.owner, bot: msg.bot, tick: world.tick });
 }
 
@@ -60,17 +60,20 @@ function handleDeath(rec) {
   const rt = runtimes.get(rec.playerId);
   runtimes.delete(rec.playerId);
   let killer = null;
+  let killerKey = null; // for the dashboard's figures; not part of the post-mortem
   if (rec.killerId) {
     const k = runtimes.get(rec.killerId);
     killer = k
       ? { name: k.name, owner: k.owner, bot: k.bot, strategyId: k.bot ? null : k.strategyId, version: k.bot ? null : k.version }
       : { name: "unknown", owner: null, bot: false, strategyId: null, version: null };
+    killerKey = k?.statKey ?? null;
   }
   post({
     type: "died",
     playerId: rec.playerId,
     cause: rec.cause,
     killer,
+    killerKey,
     stats: rec.stats,
     mem: rt?.memJson ?? "{}",
     prints: rt?.prints ?? [],

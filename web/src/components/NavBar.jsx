@@ -23,6 +23,7 @@ export default function NavBar() {
         </NavLink>
         <NavLink to="/play">Play</NavLink>
         <NavLink to="/leaderboard">Leaderboard</NavLink>
+        {account?.isAdmin ? <NavLink to="/dashboard">Dashboard</NavLink> : null}
         <NavLink to="/docs">Docs</NavLink>
       </nav>
       <div className="nav-right">

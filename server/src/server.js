@@ -2,7 +2,7 @@ import http from "node:http";
 import { CONFIG } from "@arena/shared";
 import { createApp } from "./app.js";
 import { loadExamples } from "./docs.js";
-import { describeBots, planBots } from "./bots.js";
+import { botEntry, describeBots, mixOf, planBots, planFromMix } from "./bots.js";
 import { Store } from "./db.js";
 import { GameHost } from "./game.js";
 import { SandboxPool } from "./sandbox/pool.js";
@@ -22,19 +22,40 @@ export async function createServer({ env, config = CONFIG, log = consoleLogger }
   const { examples, problems } = loadExamples(env.examplesDir);
   if (problems.length > 0) log("warn", `examples with problems: ${problems.join("; ")}`);
   const wanted = planBots({ total: env.houseBots, mix: env.botMix ?? null }, examples);
-  const botPlan = wanted.slice(0, config.capacity);
-  if (botPlan.length < wanted.length) log("warn", `HOUSE_BOTS asks for ${wanted.length} bots but the arena holds ${config.capacity}; starting ${botPlan.length}`);
+  if (wanted.length > config.capacity) log("warn", `HOUSE_BOTS asks for ${wanted.length} bots but the arena holds ${config.capacity}; starting ${config.capacity}`);
   if (env.houseBots > 0 && wanted.length === 0) log("warn", "HOUSE_BOTS is set but there are no examples to run");
 
   const store = new Store(env.dbPath);
   const ended = store.endStaleLives(Date.now());
   if (ended > 0) log("info", `${ended} lives were still open from the last run and are recorded as ended by a restart`);
 
+  // Which bots: what was asked for on this start, if anything; otherwise the mix the admin last set;
+  // otherwise the default. Either way the mix that runs is the one that is saved for next time.
+  let botPlan = wanted.slice(0, config.capacity);
+  let botSource = "";
+  if (env.houseBotsSet) {
+    store.setSetting("bots", JSON.stringify(mixOf(botPlan)));
+  } else {
+    let saved = null;
+    try {
+      saved = JSON.parse(store.getSetting("bots") ?? "null");
+    } catch {
+      log("warn", "the saved bot mix could not be read; using the default");
+    }
+    if (saved && typeof saved === "object") {
+      const { plan, unknown } = planFromMix(saved, examples);
+      if (unknown.length > 0) log("warn", `the saved bot mix names ${unknown.map((s) => `"${s}"`).join(", ")}, which ${unknown.length > 1 ? "are not examples" : "is not an example"} any more; leaving ${unknown.length > 1 ? "them" : "it"} out`);
+      botPlan = plan.slice(0, config.capacity);
+      botSource = ", the mix the admin saved";
+    }
+  }
+
   const validator = new SandboxPool({ size: 1, config, log });
   const host = new GameHost({
     store,
     config,
     botPlan,
+    catalog: examples.map(botEntry),
     sandboxProcs: env.sandboxProcs,
     log,
   });
@@ -68,7 +89,7 @@ export async function createServer({ env, config = CONFIG, log = consoleLogger }
   }
   const starting = Promise.all([validator.start(), host.start()]);
   starting.then(
-    () => log("info", `ready: ${botPlan.length} house bots${botPlan.length > 0 ? ` (${describeBots(botPlan)})` : ""}, ${env.sandboxProcs} sandbox processes`),
+    () => log("info", `ready: ${botPlan.length} house bots${botPlan.length > 0 ? ` (${describeBots(botPlan)})` : ""}, ${env.sandboxProcs} sandbox processes${botSource}`),
     (e) => log("error", `startup failed: ${e?.stack ?? e}`),
   );
 

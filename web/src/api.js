@@ -78,6 +78,11 @@ export const api = {
   lives: () => get('/api/lives'),
   life: (id) => get(`/api/lives/${encodeURIComponent(id)}`),
 
+  // The arena's admin only.
+  adminDashboard: ({ window = '15m' } = {}, options) => get(`/api/admin/dashboard?window=${encodeURIComponent(window)}`, options),
+  setBotCount: (slug, count) => request('PUT', `/api/admin/bots/${encodeURIComponent(slug)}`, { count }),
+  setBotMix: (mix) => request('PUT', '/api/admin/bots', { mix }),
+
   docs: () => get('/api/docs'),
   examples: () => get('/api/examples'),
 };

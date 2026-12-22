@@ -5,10 +5,17 @@ import { randomInt } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
+import { MAX_BOTS, checkMix } from "./bots.js";
+import { StrategyMetrics } from "./metrics.js";
 
 const WORKER = path.join(path.dirname(fileURLToPath(import.meta.url)), "sim/worker.js");
 
 const emptyField = () => ({ tick: null, cells: [], moving: [], pellets: new Map() });
+const r1 = (v) => (v == null ? null : Math.round(v * 10) / 10);
+
+// What the dashboard calls a strategy: a house bot by its example, a player's by the strategy they uploaded.
+const botKey = (slug) => `bot:${slug}`;
+const playerKey = (strategyId) => `s:${strategyId}`;
 
 export class GameError extends Error {
   constructor(status, message, extra = {}) {
@@ -19,7 +26,7 @@ export class GameError extends Error {
 }
 
 export class GameHost extends EventEmitter {
-  constructor({ store, config, botPlan = [], sandboxProcs = 2, log = () => {} }) {
+  constructor({ store, config, botPlan = [], catalog = [], sandboxProcs = 2, log = () => {} }) {
     super();
     this.store = store;
     this.config = config;
@@ -45,9 +52,28 @@ export class GameHost extends EventEmitter {
     this.leaderboardTicks = 0;
     this.field = emptyField();
     this.stats = null;
-    // one slot per house bot; a slot keeps its strategy for good, so the mix stays what it was started as
-    this.slots = botPlan.slice(0, config.capacity).map((bot, index) => ({ index, bot, playerId: null, pending: false, nextAt: 0 }));
+    // One slot per house bot. A slot keeps its strategy for good; the admin adds and removes whole slots.
+    this.catalog = new Map(catalog.map((entry) => [entry.slug, entry])); // the examples a bot can be
+    this.maxBots = Math.min(MAX_BOTS, config.capacity);
+    this.slotSeq = 0;
+    this.slots = new Map();
+    this.labels = new Map(); // strategy key -> how the dashboard names it
+    for (const entry of this.catalog.values()) this._label(entry);
+    for (const bot of botPlan.slice(0, this.maxBots)) this._addSlot(bot);
+    this.metrics = new StrategyMetrics();
     this.timers = [];
+  }
+
+  _label(entry) {
+    const key = botKey(entry.slug);
+    if (!this.labels.has(key)) this.labels.set(key, { kind: "house", slug: entry.slug, name: entry.name, owner: null, version: null });
+  }
+
+  _addSlot(bot) {
+    this._label(bot);
+    const slot = { id: ++this.slotSeq, slug: bot.slug, bot, playerId: null, pending: false, nextAt: 0 };
+    this.slots.set(slot.id, slot);
+    return slot;
   }
 
   // ---- worker lifecycle -----------------------------------------------------------------------
@@ -141,7 +167,8 @@ export class GameHost extends EventEmitter {
     this.rosterRemoved = [];
     this.leaderboardRows = [];
     this.field = emptyField();
-    for (const slot of this.slots) Object.assign(slot, { playerId: null, pending: false, nextAt: 0 });
+    for (const slot of this.slots.values()) Object.assign(slot, { playerId: null, pending: false, nextAt: 0 });
+    this.metrics.clearLive();
     for (const playerId of [...this.terminating.keys()]) this._settleTerminations(playerId); // the blob is gone either way
   }
 
@@ -207,6 +234,7 @@ export class GameHost extends EventEmitter {
       owner: account.handle,
       name: strategy.name,
       bot: false,
+      key: playerKey(strategy.id),
       strategy: { id: strategy.id, key: strategy.key, source: strategy.source, version: strategy.version },
     };
     st.strategyId = strategy.id;
@@ -305,6 +333,7 @@ export class GameHost extends EventEmitter {
         name: spec.name,
         owner: spec.owner,
         bot: spec.bot,
+        key: spec.key,
         strategy: spec.strategy,
       });
     });
@@ -318,6 +347,12 @@ export class GameHost extends EventEmitter {
     }
     this.pending.delete(m.requestId);
     const { spec } = p;
+    if (spec.bot && spec.slot != null && !this.slots.has(spec.slot)) {
+      // the admin took this bot away while it was being placed
+      this.worker.postMessage({ type: "kill", playerId: m.playerId, cause: "removed" });
+      p.resolve(null);
+      return;
+    }
     const now = Date.now();
     const info = {
       playerId: m.playerId,
@@ -328,6 +363,7 @@ export class GameHost extends EventEmitter {
       owner: m.owner,
       strategyId: spec.strategy.id,
       slot: spec.slot ?? null,
+      key: spec.key,
     };
     if (!spec.bot) {
       info.lifeId = this.store.insertLife({
@@ -342,9 +378,11 @@ export class GameHost extends EventEmitter {
       st.playerId = m.playerId;
       st.strategyId = spec.strategy.id;
       st.lastLifeId = info.lifeId;
+      this.labels.set(spec.key, { kind: "player", strategyId: spec.strategy.id, name: m.name, owner: m.owner, version: spec.strategy.version });
     } else if (spec.slot != null) {
-      this.slots[spec.slot].playerId = m.playerId;
-      this.slots[spec.slot].pending = false;
+      const slot = this.slots.get(spec.slot); // it is there: checked above
+      slot.playerId = m.playerId;
+      slot.pending = false;
     }
     this.players.set(m.playerId, info);
     const entry = { id: m.playerId, name: m.name, owner: m.owner, bot: m.bot };
@@ -359,7 +397,10 @@ export class GameHost extends EventEmitter {
     if (!p) return;
     this.pending.delete(m.requestId);
     const { spec } = p;
-    if (spec.slot != null) this.slots[spec.slot].pending = false;
+    if (spec.slot != null) {
+      const slot = this.slots.get(spec.slot);
+      if (slot) slot.pending = false;
+    }
     if (!spec.bot) {
       const st = this.stateOf(spec.accountId);
       st.status = "idle";
@@ -378,8 +419,9 @@ export class GameHost extends EventEmitter {
     this.roster.delete(m.playerId);
     this.rosterRemoved.push(m.playerId);
     const now = Date.now();
+    this.metrics.death(now, { key: info.key, cause: m.cause, age: m.stats?.ageSeconds ?? 0, killerKey: m.killerKey ?? null });
     if (info.bot) {
-      const slot = info.slot != null ? this.slots[info.slot] : null;
+      const slot = info.slot != null ? this.slots.get(info.slot) : null; // gone, if the admin removed this bot
       if (slot) Object.assign(slot, { playerId: null, nextAt: now + this.respawnMs });
     } else {
       this.store.finishLife(info.lifeId, {
@@ -421,17 +463,17 @@ export class GameHost extends EventEmitter {
   }
 
   _pumpBots() {
-    if (!this.ready || this.slots.length === 0) return;
+    if (!this.ready || this.slots.size === 0) return;
     const now = Date.now();
-    for (const slot of this.slots) {
+    for (const slot of this.slots.values()) {
       if (slot.playerId != null || slot.pending || now < slot.nextAt) continue;
       if (!this._hasRoom() || this.queue.length > 0) return;
       const { bot } = slot;
       slot.pending = true;
-      this._dispatch({ accountId: null, owner: null, name: bot.name, bot: true, slot: slot.index, strategy: bot.strategy }).catch((e) => {
+      this._dispatch({ accountId: null, owner: null, name: bot.name, bot: true, slot: slot.id, key: botKey(slot.slug), strategy: bot.strategy }).catch((e) => {
         slot.pending = false;
         slot.nextAt = Date.now() + 5000;
-        this.log("warn", `house bot ${slot.index} did not start: ${e.message}`);
+        this.log("warn", `house bot ${slot.id} (${slot.slug}) did not start: ${e.message}`);
       });
     }
   }
@@ -474,6 +516,12 @@ export class GameHost extends EventEmitter {
   _onLeaderboard(m) {
     this.leaderboardRows = m.rows.slice(0, 50).map(({ peak, ...row }) => row);
     this.emit("leaderboard", JSON.stringify({ type: "leaderboard", rows: this.leaderboardRows }));
+    const blobs = [];
+    for (const row of m.rows) {
+      const info = this.players.get(row.playerId);
+      if (info) blobs.push({ key: info.key, mass: row.mass });
+    }
+    this.metrics.sample(Date.now(), blobs);
     if (++this.leaderboardTicks % 10 === 0) {
       const alive = [];
       for (const row of m.rows) {
@@ -514,6 +562,129 @@ export class GameHost extends EventEmitter {
     f.tick = tick;
     f.cells = cells;
     f.moving = moving;
+  }
+
+  // ---- the house bots, for the admin ------------------------------------------------------------
+
+  _countBySlug() {
+    const counts = new Map();
+    for (const slot of this.slots.values()) counts.set(slot.slug, (counts.get(slot.slug) ?? 0) + 1);
+    return counts;
+  }
+
+  /** The bots as counts, { hunter: 5 }, in the order of the examples. */
+  currentMix() {
+    const counts = this._countBySlug();
+    const mix = {};
+    for (const slug of this.catalog.keys()) if (counts.get(slug)) mix[slug] = counts.get(slug);
+    return mix;
+  }
+
+  /** Every example, with how many bots of it are set and how many of those are in the arena now. */
+  botSummary() {
+    const counts = this._countBySlug();
+    const alive = new Map();
+    for (const slot of this.slots.values()) if (slot.playerId != null) alive.set(slot.slug, (alive.get(slot.slug) ?? 0) + 1);
+    return {
+      total: this.slots.size,
+      max: this.maxBots,
+      mix: [...this.catalog.values()].map((e) => ({ slug: e.slug, name: e.name, count: counts.get(e.slug) ?? 0, alive: alive.get(e.slug) ?? 0 })),
+    };
+  }
+
+  /** Make the bots exactly `counts` ({ slug: count }; an example that is left out gets none), and keep that for next time. */
+  setBotMix(counts) {
+    const checked = checkMix(counts, [...this.catalog.keys()], this.maxBots);
+    if (checked.error) throw new GameError(422, checked.error);
+    for (const slug of this.catalog.keys()) this._setBotCount(slug, checked.mix[slug] ?? 0);
+    this._saveMix();
+    this._pumpBots();
+    return this.botSummary();
+  }
+
+  /** Set how many bots run one example, and leave the rest as they are. */
+  setBotCount(slug, count) {
+    if (!this.catalog.has(slug)) throw new GameError(404, `"${slug}" is not an example. The examples are: ${[...this.catalog.keys()].join(", ")}.`);
+    return this.setBotMix({ ...this.currentMix(), [slug]: count });
+  }
+
+  _setBotCount(slug, wanted) {
+    const mine = [...this.slots.values()].filter((s) => s.slug === slug);
+    for (let i = mine.length; i < wanted; i++) this._addSlot(this.catalog.get(slug));
+    if (mine.length <= wanted) return;
+    // Lose the bots that are not in the arena first, then the newest. A bot that is in the arena goes now.
+    mine.sort((a, b) => Number(a.playerId != null || a.pending) - Number(b.playerId != null || b.pending) || b.id - a.id);
+    for (const slot of mine.slice(0, mine.length - wanted)) {
+      this.slots.delete(slot.id);
+      if (slot.playerId != null && this.ready) this.worker.postMessage({ type: "kill", playerId: slot.playerId, cause: "removed" });
+    }
+  }
+
+  _saveMix() {
+    try {
+      this.store.setSetting("bots", JSON.stringify(this.currentMix()));
+    } catch (e) {
+      this.log("warn", `could not save the bot mix: ${e.message}`);
+    }
+  }
+
+  // ---- the dashboard -----------------------------------------------------------------------------
+
+  /**
+   * One row per strategy that has something to report, and one for every example, so that an
+   * example with no bots yet can still be added. `windowMs` is how far back to look.
+   */
+  dashboard(windowMs) {
+    const { rows: report, coverageSeconds } = this.metrics.report(Date.now(), windowMs);
+    const configured = this._countBySlug();
+    const keys = new Set(report.keys());
+    for (const slug of this.catalog.keys()) keys.add(botKey(slug));
+
+    const rows = [];
+    for (const key of keys) {
+      const label = this.labels.get(key);
+      if (!label) continue;
+      const r = report.get(key);
+      const killer = r?.eatenBy ? this.labels.get(r.eatenBy.key) : null;
+      rows.push({
+        key,
+        kind: label.kind,
+        slug: label.slug ?? null,
+        name: label.name,
+        owner: label.owner,
+        version: label.version,
+        bots: label.kind === "house" ? (configured.get(label.slug) ?? 0) : null,
+        alive: r?.alive ?? 0,
+        massNow: r1(r?.massNow),
+        bestNow: r1(r?.bestNow),
+        avgMass: r1(r?.avgMass),
+        sampleSeconds: Math.round(r?.blobSeconds ?? 0),
+        peak: r1(r?.peak) || null,
+        deaths: r?.deaths ?? 0,
+        avgLife: r1(r?.avgLife),
+        kills: r?.kills ?? 0,
+        faults: r?.faults ?? 0,
+        eatenBy: killer ? { name: killer.name, count: r.eatenBy.count } : null,
+      });
+    }
+    rows.sort((a, b) => (b.avgMass ?? -1) - (a.avgMass ?? -1) || b.alive - a.alive || a.name.localeCompare(b.name));
+
+    const inArena = [...this.players.values()];
+    return {
+      windowSeconds: Math.round(windowMs / 1000),
+      coverageSeconds: Math.round(coverageSeconds),
+      arena: {
+        ready: this.ready,
+        live: inArena.length,
+        bots: inArena.filter((p) => p.bot).length,
+        players: inArena.filter((p) => !p.bot).length,
+        queued: this.queue.length,
+        capacity: this.config.capacity,
+        tickMs: this.stats?.tickMs ?? null,
+      },
+      bots: { total: this.slots.size, max: this.maxBots },
+      rows,
+    };
   }
 
   status() {

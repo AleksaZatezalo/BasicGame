@@ -48,6 +48,7 @@ export function loadEnv(env = process.env) {
     dbPath: dbPath === ":memory:" ? dbPath : path.resolve(ROOT, dbPath),
     houseBots: bots.total, // how many; botMix says which ones, or is null to cycle through every example
     botMix: bots.mix,
+    houseBotsSet: String(env.HOUSE_BOTS ?? "").trim() !== "", // asked for on purpose, so it replaces the mix the admin saved
     sandboxProcs: integer(env.SANDBOX_PROCS, defaultPoolSize(), 1, 16),
     trustProxy: proxyHops(env.TRUST_PROXY),
     registerLimit: integer(env.REGISTER_LIMIT, 30, 1, 1_000_000), // sign-ups per IP per hour

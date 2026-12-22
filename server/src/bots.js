@@ -40,11 +40,7 @@ export function parseBots(value, fallback = 20) {
  * examples; with a plain number they cycle through all of them in order.
  */
 export function planBots({ total, mix }, examples) {
-  const entry = (e) => ({
-    slug: e.slug,
-    name: e.name,
-    strategy: { id: null, key: strategyKey(e.source), source: e.source, version: null },
-  });
+  const entry = botEntry;
 
   if (mix) {
     const bySlug = new Map(examples.map((e) => [e.slug, e]));
@@ -59,6 +55,61 @@ export function planBots({ total, mix }, examples) {
   }
   if (examples.length === 0) return [];
   return Array.from({ length: total }, (_, i) => entry(examples[i % examples.length]));
+}
+
+/** One house bot for an example: what the arena needs to start it. */
+export function botEntry(example) {
+  return {
+    slug: example.slug,
+    name: example.name,
+    strategy: { id: null, key: strategyKey(example.source), source: example.source, version: null },
+  };
+}
+
+/** The bots of a plan as counts, { hunter: 5, forager: 2 }, in the order they first appear. */
+export function mixOf(plan) {
+  const counts = {};
+  for (const bot of plan) counts[bot.slug] = (counts[bot.slug] ?? 0) + 1;
+  return counts;
+}
+
+/**
+ * The plan for a saved mix. A name that is not an example any more (it was renamed or removed since
+ * the mix was saved) is left out and reported, so that one stale name can't stop the arena starting.
+ */
+export function planFromMix(counts, examples) {
+  const bySlug = new Map(examples.map((e) => [e.slug, e]));
+  const plan = [];
+  const unknown = [];
+  for (const [slug, count] of Object.entries(counts ?? {})) {
+    const example = bySlug.get(slug);
+    if (!example) {
+      unknown.push(slug);
+      continue;
+    }
+    for (let i = 0; i < count && plan.length < MAX_BOTS; i++) plan.push(botEntry(example));
+  }
+  return { plan, unknown };
+}
+
+/**
+ * A mix from a request, { slug: count }, checked: counts are whole numbers, every name is one of
+ * `slugs`, and the total is at most `max`. Gives { mix } with the zeros left out, or { error }.
+ */
+export function checkMix(counts, slugs, max) {
+  if (counts === null || typeof counts !== "object" || Array.isArray(counts)) {
+    return { error: 'Send the mix as an object of counts, for example {"mix": {"hunter": 5, "forager": 3}}.' };
+  }
+  const mix = {};
+  let total = 0;
+  for (const [slug, count] of Object.entries(counts)) {
+    if (!slugs.includes(slug)) return { error: `"${slug}" is not an example. The examples are: ${slugs.join(", ")}.` };
+    if (!Number.isInteger(count) || count < 0) return { error: `The count for "${slug}" must be a whole number, 0 or more.` };
+    if (count > 0) mix[slug] = count;
+    total += count;
+  }
+  if (total > max) return { error: `That is ${total} bots and the arena takes at most ${max}.` };
+  return { mix };
 }
 
 /** "hunter ×5, forager ×2", for the log. */

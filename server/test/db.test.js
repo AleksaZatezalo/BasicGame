@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { CONFIG } from "@arena/shared";
 import { Store } from "../src/db.js";
 
@@ -76,6 +80,62 @@ test("sessions expire, and handles are unique regardless of case", () => {
     assert.equal(store.sessionAccount("hash2", 20_001).id, id);
     store.deleteSession("hash2");
     assert.equal(store.sessionAccount("hash2", 1), undefined);
+  } finally {
+    store.close();
+  }
+});
+
+test("the first account is the admin and nobody after it is", () => {
+  const store = new Store(":memory:");
+  try {
+    const first = account(store, "first");
+    const second = account(store, "second");
+    assert.equal(store.accountById(first).is_admin, 1);
+    assert.equal(store.accountById(second).is_admin, 0);
+    assert.equal(store.accountByHandle("second").is_admin, 0);
+  } finally {
+    store.close();
+  }
+});
+
+test("a database from before the admin role gets the column once, and its first account becomes the admin", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "arena-migrate-"));
+  const file = path.join(dir, "old.db");
+  try {
+    // an accounts table as the first version of the server made it
+    const old = new DatabaseSync(file);
+    old.exec(`CREATE TABLE accounts (
+      id INTEGER PRIMARY KEY, handle TEXT NOT NULL UNIQUE COLLATE NOCASE, pw_salt BLOB NOT NULL,
+      pw_hash BLOB NOT NULL, api_token TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL)`);
+    const insert = old.prepare("INSERT INTO accounts (handle, pw_salt, pw_hash, api_token, created_at) VALUES (?, ?, ?, ?, ?)");
+    for (const handle of ["early", "later"]) insert.run(handle, Buffer.alloc(16), Buffer.alloc(64), `ba_${handle}`, 1);
+    old.close();
+
+    let store = new Store(file);
+    assert.equal(store.accountByHandle("early").is_admin, 1, "the first account to register");
+    assert.equal(store.accountByHandle("later").is_admin, 0);
+    const newcomer = account(store, "newcomer");
+    assert.equal(store.accountById(newcomer).is_admin, 0, "and nobody else is promoted");
+    store.db.exec("UPDATE accounts SET is_admin = 0 WHERE handle = 'early'; UPDATE accounts SET is_admin = 1 WHERE handle = 'later'");
+    store.close();
+
+    store = new Store(file); // the migration has run; it must not run again
+    assert.equal(store.accountByHandle("early").is_admin, 0);
+    assert.equal(store.accountByHandle("later").is_admin, 1);
+    store.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("settings are kept as text and can be changed", () => {
+  const store = new Store(":memory:");
+  try {
+    assert.equal(store.getSetting("bots"), null);
+    store.setSetting("bots", '{"hunter":2}');
+    assert.equal(store.getSetting("bots"), '{"hunter":2}');
+    store.setSetting("bots", "{}");
+    assert.equal(store.getSetting("bots"), "{}");
   } finally {
     store.close();
   }

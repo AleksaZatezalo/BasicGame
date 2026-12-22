@@ -7,6 +7,7 @@ import NavBar from './components/NavBar.jsx';
 import AccountPage from './pages/AccountPage.jsx';
 import ArenaPage from './pages/ArenaPage.jsx';
 import AuthPage from './pages/AuthPage.jsx';
+import DashboardPage from './pages/DashboardPage.jsx';
 import DocsLayout from './pages/DocsLayout.jsx';
 import ExamplesPage from './pages/ExamplesPage.jsx';
 import LeaderboardPage from './pages/LeaderboardPage.jsx';
@@ -94,6 +95,7 @@ export default function App() {
             <Route index element={<ArenaPage />} />
             <Route path="play" element={<PlayPage />} />
             <Route path="leaderboard" element={<LeaderboardPage />} />
+            <Route path="dashboard" element={<DashboardPage />} />
             <Route path="lives" element={<LivesPage />} />
             <Route path="lives/:id" element={<LifePage />} />
             <Route path="docs" element={<DocsLayout />}>

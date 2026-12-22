@@ -95,6 +95,48 @@ export function useLiveLeaderboard() {
   };
 }
 
+// The admin dashboard, kept current: each answer is followed by the next request, a second after
+// the last one started, and nothing is asked while the tab is hidden. The last good answer stays on
+// screen if a request fails, with the error beside it. refresh() asks again right away.
+export function useLiveDashboard(window, enabled = true) {
+  const [state, setState] = useState({ data: null, error: null, updatedAt: 0 });
+  const [nonce, setNonce] = useState(0);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let stopped = false;
+    let timer = null;
+    let controller = null;
+    const loop = async () => {
+      if (stopped) return;
+      if (document.hidden) {
+        timer = setTimeout(loop, 1000);
+        return;
+      }
+      const started = Date.now();
+      controller = new AbortController();
+      try {
+        const data = await api.adminDashboard({ window }, { signal: controller.signal });
+        if (stopped) return;
+        setState({ data, error: null, updatedAt: Date.now() });
+      } catch (error) {
+        if (stopped || (error && error.name === 'AbortError')) return;
+        setState((s) => ({ ...s, error }));
+      }
+      timer = setTimeout(loop, Math.max(250, 1000 - (Date.now() - started)));
+    };
+    loop();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      controller?.abort();
+    };
+  }, [window, enabled, nonce]);
+
+  const refresh = useCallback(() => setNonce((n) => n + 1), []);
+  return { ...state, refresh };
+}
+
 // Remaining milliseconds until `endsAt` (epoch ms); re-renders four times a second while it runs.
 export function useCountdown(endsAt) {
   const [, setTick] = useState(0);

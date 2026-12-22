@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { MAX_BOTS, describeBots, parseBots, planBots } from "../src/bots.js";
+import { MAX_BOTS, checkMix, describeBots, mixOf, parseBots, planBots, planFromMix } from "../src/bots.js";
 import { ROOT, loadEnv } from "../src/config.js";
 import { loadExamples } from "../src/docs.js";
 import { createServer } from "../src/server.js";
@@ -113,4 +113,30 @@ test("a bot that is not an example stops startup before anything is opened", asy
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a plan can be written as counts and read back", () => {
+  const plan = planBots(parseBots("hunter:2,forager,free_rider:3"), examples);
+  assert.deepEqual(mixOf(plan), { hunter: 2, forager: 1, free_rider: 3 });
+  assert.deepEqual(names(planFromMix({ hunter: 2, forager: 1, free_rider: 3 }, examples).plan), names(plan));
+  assert.deepEqual(mixOf([]), {});
+});
+
+test("a saved mix that names something that is not an example any more loses only that name", () => {
+  const { plan, unknown } = planFromMix({ friendly_tft: 4, hunter: 2 }, examples);
+  assert.deepEqual(unknown, ["friendly_tft"]);
+  assert.deepEqual(mixOf(plan), { hunter: 2 });
+  assert.equal(planFromMix({ hunter: MAX_BOTS + 50 }, examples).plan.length, MAX_BOTS, "never more than the most");
+});
+
+test("a mix from a request is checked", () => {
+  const slugs = examples.map((e) => e.slug);
+  assert.deepEqual(checkMix({ hunter: 3, forager: 0 }, slugs, 10), { mix: { hunter: 3 } }, "zeros are left out");
+  assert.deepEqual(checkMix({}, slugs, 10), { mix: {} });
+  assert.match(checkMix({ nosuch: 1 }, slugs, 10).error, /"nosuch" is not an example.*hunter/);
+  assert.match(checkMix({ hunter: -1 }, slugs, 10).error, /whole number/);
+  assert.match(checkMix({ hunter: 1.5 }, slugs, 10).error, /whole number/);
+  assert.match(checkMix({ hunter: "3" }, slugs, 10).error, /whole number/, "a count is a number, not text");
+  assert.match(checkMix({ hunter: 6, forager: 5 }, slugs, 10).error, /11 bots.*at most 10/);
+  for (const bad of [null, undefined, [], "hunter:3", 4]) assert.match(checkMix(bad, slugs, 10).error, /object of counts/);
 });

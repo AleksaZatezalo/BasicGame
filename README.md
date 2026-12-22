@@ -18,11 +18,11 @@ npm start          # open http://localhost:3737
 
 Then: register, open **Play**, choose an example (Forager is a gentle first one), press **Validate**, **Save as new version** and **Spawn**, and watch your blob. When it is eaten the post-mortem tells you who ate it and what your strategy believed at the time.
 
-You don't need an account, or a blob, to watch: the arena at `/` shows the live field to everyone. Click a blob, or its name on the leaderboard, to pin the camera to it. The arena starts with 20 house bots; choose how many, or which ones, with `npm start -- --bots 30` or `npm start -- --bots hunter:10,forager:5` (details under [Running](#running)).
+You don't need an account, or a blob, to watch: the arena at `/` shows the live field to everyone. Click a blob, or its name on the leaderboard, to pin the camera to it. The arena starts with 20 house bots; choose how many, or which ones, with `npm start -- --bots 30` or `npm start -- --bots hunter:10,forager:5` (details under [Running](#running)). The first account registered on a server is its admin: it gets a live **Dashboard** that shows which strategy is doing best, and it can add or remove house bots while the server runs (see [Admin and the dashboard](#admin-and-the-dashboard)).
 
 The first start takes a few seconds while the strategy sandbox boots. If something else already uses port 3737, pick another: `PORT=4000 npm start`. The server accepts connections from this machine only; see [`BIND_ADDRESS`](#running) before changing that, because it runs code that other people upload.
 
-**Status:** working end to end. 103 automated tests pass (29 for the engine rules; 74 for the sandbox, API, game flow, spectating, house bots, docs and examples). The web app has been driven in a real browser against the real server, and a load test with 196 blobs and 30 watchers held the 20 Hz tick at about 2 ms per tick with nothing dropped. Not done: running it on the public internet, an independent review of the sandbox (see [the caveat](#strategy-sandbox)), and phone layouts.
+**Status:** working end to end. 121 automated tests pass (29 for the engine rules; 92 for the sandbox, API, admin and dashboard, game flow, spectating, house bots, docs and examples). The web app has been driven in a real browser against the real server, and a load test with 196 blobs and 30 watchers held the 20 Hz tick at about 2 ms per tick with nothing dropped. Not done: running it on the public internet, an independent review of the sandbox (see [the caveat](#strategy-sandbox)), and phone layouts.
 
 ## Rules
 
@@ -162,6 +162,7 @@ def tick(view, mem, rng):
 | `/` | **Arena**: the live canvas for everyone, with no account needed, showing the whole arena by default. Names are drawn inside blobs; pan, zoom, a minimap and the top-10 leaderboard. **Click a blob, or a row of the leaderboard, to pin it**: the camera follows it, it gets a gold halo and a name label, and a card shows its mass, rank and owner with *Follow* (after you drag away) and *Unpin*. *Show vision* draws how far the followed blob sees. When a pinned blob is eaten or terminated the pin is dropped, with a note. While your own blob is alive the camera follows it, *Follow me* returns to it, and the status panel has a *Terminate blob* button (with a confirmation). |
 | `/play` | **Play**: code editor with Python highlighting. *Validate* runs the upload checks plus a dry run on six sample situations and reports errors, run time and `print()` output. *Save as new version* stores it; *Spawn* puts your blob in the arena; *Terminate blob* ends it, and a queued player gets *Leave the queue*. Pick an example from the list to start from it. |
 | `/leaderboard` | Live and history boards. Each row of the live board has a *Watch* button that takes you to that blob in the arena. |
+| `/dashboard` | **Admin only** (the link is in the nav for the admin and nobody else). Live figures for every strategy, updated every second, with the best one named at the top, and the controls for the house bots. See [Admin and the dashboard](#admin-and-the-dashboard). |
 | `/lives`, `/lives/:id` | Your past lives, and the post-mortem (owner only): killer, mass chart, last 30 s on a map, final `mem`, `print()` output. |
 | `/docs/rules`, `/docs/strategy-api`, `/docs/concepts` | Rules, the API reference and the game-theory concepts. |
 | `/docs/examples`, `/docs/examples/:slug` | The example strategies. Each card shows a summary, the concepts it illustrates and a level; each opens to the full source with **Copy**, **Open in editor** and a "what to try" note. |
@@ -228,9 +229,9 @@ From a few headless runs of `server/scripts/simulate.js`: every example with 3 c
 
 - **Engine**: plain JavaScript (ES modules) with a fixed timestep and a seeded PRNG, so the same inputs give the same world. That makes unit tests and, later, replays possible.
 - **Server**: Node.js 24+. The main thread handles HTTP, WebSocket fan-out, accounts and SQLite. The tick loop runs in a worker thread so that traffic never waits on it. Every 4th tick the worker builds a view per blob, hands the calls to a pool of sandbox processes and applies each action when its result arrives. A result that comes back too late is dropped and the blob keeps its last move. Snapshots go to every connected viewer at 10 Hz as deltas; the host also keeps the current picture, so a viewer who connects is sent the whole field once, on its own, and then follows the deltas.
-- **Database**: SQLite through Node's built-in `node:sqlite` (no native add-ons). Tables: `accounts`, `sessions`, `strategies` (immutable versions), `lives` (strategy, config version, spawn and death time, peak mass, kills, killer, final `mem`, `print()` output, last 30 s trace) and `config_versions`. Leaderboards are queries over `lives`. World state is in memory, so a server restart ends all current lives (recorded as `restart`).
+- **Database**: SQLite through Node's built-in `node:sqlite` (no native add-ons). Tables: `accounts` (with the `is_admin` flag), `sessions`, `strategies` (immutable versions), `lives` (strategy, config version, spawn and death time, peak mass, kills, killer, final `mem`, `print()` output, last 30 s trace), `config_versions` and `settings` (the saved bot mix). Leaderboards are queries over `lives`. World state is in memory, so a server restart ends all current lives (recorded as `restart`).
 - **Web**: React + Vite, a canvas renderer that interpolates snapshots, and a CodeMirror editor. Names, handles and strategy text are always rendered as text, never HTML.
-- **Accounts**: handle + password (scrypt), a session cookie (`HttpOnly`, `SameSite=Lax`, stored hashed, 30 days), and an API token that can only upload strategies. State-changing requests and WebSocket upgrades from another origin are refused. Rate limits cover registration, login (per address and per handle), uploads, validation and spawns.
+- **Accounts**: handle + password (scrypt), a session cookie (`HttpOnly`, `SameSite=Lax`, stored hashed, 30 days), and an API token that can only upload strategies. The first account registered is the admin; the admin routes need the login cookie (never a token) and check the flag on every request. State-changing requests and WebSocket upgrades from another origin are refused. Rate limits cover registration, login (per address and per handle), uploads, validation and spawns.
 
 ### HTTP API
 
@@ -242,7 +243,7 @@ JSON everywhere. "Session" means the browser's login cookie.
 | `GET /api/leaderboard/live` | none | Living players ranked by mass |
 | `GET /api/leaderboard/history?window=24h\|all&sort=peak\|life\|kills` | none | Per strategy version |
 | `POST /api/register`, `/api/login`, `/api/logout` | none / session | Accounts (`handle` 3-20 letters, digits or `_`; password 8-128 characters) |
-| `GET /api/me` | session | Account and the state of your blob (`idle`, `queued` or `alive`, queue position, respawn cooldown) |
+| `GET /api/me` | session | Your account (`isAdmin` says whether you are the arena's admin) and the state of your blob (`idle`, `queued` or `alive`, queue position, respawn cooldown) |
 | `POST /api/token/rotate` | session | New API token |
 | `POST /api/strategies/validate` | session | Upload checks plus a dry run: `{ok, name, errors[{line,col,message}], run}` |
 | `POST /api/strategies` | session or Bearer token | Upload `{"source": "..."}` or a raw `text/x-python` body. `201` new version, `200` identical file already saved, `422` rejected with `errors` |
@@ -250,6 +251,9 @@ JSON everywhere. "Session" means the browser's login cookie.
 | `POST /api/spawn` | session | `{strategyId}`; `202` with your state (`alive`, or `queued` if the arena is full). `404` not yours, `409` already alive or queued, `429` respawn cooldown, `503` arena starting, restarting or unable to place you right now |
 | `POST /api/terminate` | session | End your blob now, or leave the queue. `200` with your new state (`idle`), sent once the life is recorded, so the post-mortem can be read at once. `409` nothing to terminate, or the blob is still being placed; `503` arena restarting or not answering |
 | `GET /api/lives`, `/api/lives/:id` | session | Your past lives; one post-mortem |
+| `GET /api/admin/dashboard?window=5m\|15m\|1h` | admin | A row of figures per strategy for the window (default `15m`), the arena's load and the bot mix. `401` without a login or with an API token, `403` for any account but the admin |
+| `PUT /api/admin/bots` | admin | `{"mix": {"hunter": 10, "forager": 5}}` replaces the whole bot mix. `200` with the bots as they are now; `422` for a count that isn't a whole number, an example that doesn't exist, or more than 200 bots |
+| `PUT /api/admin/bots/:slug` | admin | `{"count": 3}` sets one example's count and leaves the others. `404` for an unknown example, `422` for a bad count |
 
 The live field is a WebSocket at `/ws`, open to everyone. It only sends: `hello` (world size), `state` (your blob, when you are logged in), `leaderboard` (1 Hz), `roster` (names and owners by player id) and `snapshot` (cells and pellet changes, 10 Hz). A new connection is first sent a full `roster` and a full `snapshot`, then only changes, so a newcomer costs the other viewers nothing. At most 30 connections per address.
 
@@ -274,7 +278,7 @@ npm install     # installs every workspace
 npm run dev     # API + live field on :3737 (auto-restart) and the React app on :5173 (hot reload)
 npm run build   # production build of the web app (web/dist)
 npm start       # one process serving UI, API and live field on http://localhost:3737
-npm test        # 103 tests, about 55 s: the engine, sandbox, API, game flow, docs and every example
+npm test        # 121 tests, about 60 s: the engine, sandbox, API, admin, game flow, docs and every example
 ```
 
 For development open http://localhost:5173: Vite proxies `/api` and `/ws` to the server. If you change the port, set `PORT` for `npm run dev` as well, for example `PORT=4000 npm run dev`.
@@ -284,7 +288,7 @@ For development open http://localhost:5173: Vite proxies `/api` and `/ws` to the
 | `PORT` | `3737` | HTTP and WebSocket port |
 | `BIND_ADDRESS` | `127.0.0.1` | which address to listen on. The default accepts connections from this machine only. `0.0.0.0` accepts them from the network (needed inside a container); the server then logs a warning, because anyone who can reach it can register and upload code |
 | `DB_PATH` | `data/arena.db` | SQLite file, created on first run |
-| `HOUSE_BOTS` | `20` | the house bots: a number (`0` for an empty arena), or a list of examples with counts such as `hunter:10,forager:5`. See below. `npm start -- --bots ...` sets the same thing |
+| `HOUSE_BOTS` | `20` | the house bots: a number (`0` for an empty arena), or a list of examples with counts such as `hunter:10,forager:5`. Setting it replaces the mix that the admin saved; unset, the saved mix is used, or 20 on a new database. See below. `npm start -- --bots ...` sets the same thing |
 | `SANDBOX_PROCS` | `min(4, cores - 1)` | strategy sandbox processes for the arena; each uses about 190 MB (plus one more for upload checks) |
 | `TRUST_PROXY` | off | number of reverse proxies in front of the server (`1` for the usual one), so that rate limits and the per-address WebSocket cap see real client addresses and cookies are `Secure` over HTTPS |
 | `REGISTER_LIMIT` | `30` | sign-ups per address per hour |
@@ -304,6 +308,22 @@ HOUSE_BOTS=hunter npm run dev                   # one Hunter (the flag is for np
 - A **list** names examples by their file name in `examples/` (the first column of the table above). `name:count` runs that many, a bare name runs one, and a name repeated adds up. Spaces and capitals don't matter.
 - A name that isn't an example, or a malformed value, stops the start with a message that lists the examples, before anything is opened.
 - The bots count against the capacity, but they give way: when players are queued, a freed place goes to the queue first. Your own strategies can't be house bots; the bots are the files in `examples/`.
+- The mix is **kept in the database**, and the admin can change it while the server runs (next section). A start with no flag and no variable brings back the mix that was running; with one of them, what you asked for replaces it, and is what is kept. With neither, and nothing kept yet, you get 20.
+
+### Admin and the dashboard
+
+The first account registered on a server is its **admin**. A database from before the role existed is migrated once, and its oldest account becomes the admin. Nobody else can become one from the website; to change who it is, edit `accounts.is_admin` in the SQLite file. Because the first sign-up wins, **register your own account before anyone else can reach a new server.**
+
+The admin has a **Dashboard** link in the nav (`/dashboard`; any other account that goes there is told it is for admins). It is made to answer "which strategy is best right now" at a glance, and it updates every second, the way the live leaderboard does (it pauses while the tab is hidden):
+
+- **The best strategy** is named in a card at the top, with its average mass and how far ahead of the runner-up it is. A strategy is ranked once its blobs have lived a minute between them in the window; until then its row has no rank, and with nothing ranked the card says it is still collecting data.
+- **The ranking** has a row for every example, even one with no bots, and for every version of a player's strategy that has blobs in the window: average mass (the rank, drawn as a bar), blobs alive, mass now, average life, kills, deaths, kills per death, peak mass and which strategy ate it most. Click a column to sort by it; the `#` column always ranks by average mass.
+- **The window** is the last 5 minutes, 15 minutes (the default) or hour. Every figure is for that window except *Alive* and *Mass now*, which are this moment.
+- **Bots** has a − / + and a number box for each example. A change happens at once and is saved for the next start. Taking bots away removes the ones waiting to respawn first and then the newest, and a bot that is in the arena leaves it immediately; new bots appear within a few seconds. The total can't pass 200, the capacity of the arena. *Remove all bots* does what it says.
+
+**Average mass** is the mass of a strategy's blobs, averaged over every second each one was alive. It rewards growing and surviving together: a blob that is eaten starts again from 100 and pulls the average down. It says how a strategy did *here, against this mix of opponents*, not how good it is in general, so change the bots and the order can change. A **death** is a blob that was eaten (or removed after repeated faults); terminating your own blob, removing a bot and a server restart are not deaths. A **kill** is credited to the strategy of the blob that ate.
+
+The figures are kept in memory, in ten-second buckets for an hour, so a restart starts them again; the leaderboards, which are in the database, keep the history. The routes behind the page need the admin's login cookie, not an API token, and the bot changes are rate limited (600 an hour).
 
 ### Headless runs
 
@@ -319,7 +339,7 @@ Checking a file offline with the same validator: `python3 server/src/sandbox/har
 
 ### Deploying
 
-Run it behind a reverse proxy on the same machine that terminates HTTPS and forwards WebSockets (the proxy talks to `127.0.0.1`, which is what the default bind accepts), set `TRUST_PROXY=1`, keep `data/` on a persistent disk, and run the whole thing in a container as described above. Inside a container set `BIND_ADDRESS=0.0.0.0` and publish the port only to the proxy (for example `-p 127.0.0.1:3737:3737`), not to the world. Size memory for about 190 MB per sandbox process plus the server. A single server process is the design: world state lives in memory.
+Run it behind a reverse proxy on the same machine that terminates HTTPS and forwards WebSockets (the proxy talks to `127.0.0.1`, which is what the default bind accepts), set `TRUST_PROXY=1`, keep `data/` on a persistent disk, and run the whole thing in a container as described above. Inside a container set `BIND_ADDRESS=0.0.0.0` and publish the port only to the proxy (for example `-p 127.0.0.1:3737:3737`), not to the world. Size memory for about 190 MB per sandbox process plus the server. A single server process is the design: world state lives in memory. Register your own account first, before the server can be reached by anyone else: the first account on a new database is the admin.
 
 ## Not in v1
 
@@ -327,6 +347,6 @@ Run it behind a reverse proxy on the same machine that terminates HTTPS and forw
 - Strategies reading each other's source; publishing strategies to other players.
 - An alliance overlay (who-fed-whom graph) and counterfactual replays.
 - More than one world (so capacity is capped per world), and a mobile UI.
-- Password reset, e-mail, an admin interface, and pruning old lives from the database.
+- Password reset, e-mail, more than one admin (or handing the role over from the website), and pruning old lives from the database.
 
 Known limits: every number above is a first guess, only lightly tuned with headless runs; one person can run several accounts; see the sandbox caveats. The 10 ms call limit is wall-clock time, so a machine with every core busy makes calls run late: the heaviest example, Patch Bandit, takes about 1 ms when the machine is idle and took 7.7 ms when it wasn't. A late call is skipped and the blob keeps its last move; only 20 in a row remove it. Run the server on a machine with spare cores, or raise `strategy.maxCallMs` in `shared/config.js`.

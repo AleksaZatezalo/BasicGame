@@ -65,6 +65,7 @@ export function createApp({ store, host, validator, ws, env, config, log = () =>
     validate: new Limiter({ max: 30, windowMs: 60_000 }),
     spawn: new Limiter({ max: 120, windowMs: HOUR }),
     terminate: new Limiter({ max: 120, windowMs: HOUR }),
+    admin: new Limiter({ max: 600, windowMs: HOUR }),
   };
   app.locals.limiters = limiters;
 
@@ -130,8 +131,18 @@ export function createApp({ store, host, validator, ws, env, config, log = () =>
     next();
   };
 
+  // The admin runs the arena. A session is required (never an API token: tokens are for uploads), and
+  // the first account ever registered is the admin.
+  const needAdmin = [
+    needSession,
+    (req, res, next) => {
+      if (!req.account.is_admin) throw new HttpError(403, "Only the arena's admin can do that.");
+      next();
+    },
+  ];
+
   const origin = (req) => `${req.protocol}://${req.get("host")}`;
-  const publicAccount = (a) => ({ id: a.id, handle: a.handle, apiToken: a.api_token });
+  const publicAccount = (a) => ({ id: a.id, handle: a.handle, apiToken: a.api_token, isAdmin: Boolean(a.is_admin) });
   const startSession = (req, res, account) => {
     const sid = newSessionId();
     store.createSession(sessionKey(sid), account.id, Date.now() + SESSION_DAYS * 24 * HOUR);
@@ -335,6 +346,24 @@ export function createApp({ store, host, validator, ws, env, config, log = () =>
         configVersion: l.config_version,
       },
     });
+  });
+
+  // ---- the admin ------------------------------------------------------------------------------
+
+  // How each strategy is doing, for the dashboard page, which asks once a second.
+  const DASHBOARD_WINDOWS = { "5m": 5 * 60_000, "15m": 15 * 60_000, "1h": HOUR };
+  app.get("/api/admin/dashboard", needAdmin, (req, res) => {
+    const window = Object.hasOwn(DASHBOARD_WINDOWS, req.query.window) ? req.query.window : "15m";
+    res.json({ window, ...host.dashboard(DASHBOARD_WINDOWS[window]), bots: { ...host.botSummary() } });
+  });
+
+  // Set the house bots. Both answer with the bots as they are afterwards.
+  app.put("/api/admin/bots", needAdmin, limit("admin", byAccount), (req, res) => {
+    res.json({ bots: host.setBotMix(req.body?.mix) });
+  });
+
+  app.put("/api/admin/bots/:slug", needAdmin, limit("admin", byAccount), (req, res) => {
+    res.json({ bots: host.setBotCount(req.params.slug, req.body?.count) });
   });
 
   app.use("/api", (req, res) => {
