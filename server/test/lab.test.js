@@ -4,11 +4,14 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import express from "express";
 import { LabStore } from "@arena/experiments/store";
 import { HttpError } from "../src/http-error.js";
 import { createLabRouter } from "../src/lab.js";
 import { startTestServer } from "./helpers.js";
+import { CONFIG } from "@arena/shared";
+import { DASHBOARD_DEFAULTS } from "../../web/src/lab/live.js";
 import { GENERATIONS, makeLab, record } from "./lab-fixture.js";
 
 // The router on its own, in a bare express app, so that these do not need the arena (and its sandbox) to start.
@@ -204,6 +207,7 @@ test("while a sweep is running the answers follow it, and it is reported as runn
     const first = await s.get(`/api/lab/sweeps/${lab.id}`);
     assert.equal(first.data.sweep.progress.running, true);
     assert.equal(first.data.cells[0].seeds, 1);
+    assert.equal(first.data.computedAt, clock, "it says when the numbers were worked out");
     const again = await s.get(`/api/lab/sweeps/${lab.id}`);
     assert.deepEqual(again.data.cells, first.data.cells);
 
@@ -214,6 +218,7 @@ test("while a sweep is running the answers follow it, and it is reported as runn
     clock += 2000;
     const later = await s.get(`/api/lab/sweeps/${lab.id}`);
     assert.equal(later.data.cells[0].seeds, 3, "the new runs are in");
+    assert.equal(later.data.computedAt, clock);
     assert.equal(later.data.cells[0].complete, true);
     assert.ok(later.data.sweep.progress.rate > 0);
 
@@ -307,4 +312,74 @@ test("with no results database the server still starts, and says that there is n
   } finally {
     await srv.close();
   }
+});
+
+// ---- the thread that reads the results ------------------------------------------------------------------------------
+
+// How long the thread that has the arena in it is kept from doing anything, by a request for the numbers of a sweep
+// that take a good while to work out (made so by a great many resamples).
+async function stallOf(inProcess) {
+  const lab = makeLab({ tweak: (plan) => (plan.config.lab.stats.bootstrapResamples = 200_000) });
+  const s = await serve(lab.dbPath, { inProcess });
+  try {
+    await s.get("/api/lab/sweeps"); // a thread that is going is not what is measured
+    const delay = monitorEventLoopDelay({ resolution: 1 });
+    delay.enable();
+    const started = performance.now();
+    const res = await s.get(`/api/lab/sweeps/${lab.id}`);
+    const took = performance.now() - started;
+    delay.disable();
+    assert.equal(res.status, 200);
+    return { took, stall: delay.max / 1e6 };
+  } finally {
+    await s.close();
+    lab.clean();
+  }
+}
+
+test("the numbers are worked out in a thread of their own, so that what else the server does (the arena) does not wait for them", { timeout: 60_000 }, async () => {
+  const here = await stallOf(true);
+  assert.ok(here.took > 80, `the request has to be a slow one for this to mean anything (${here.took.toFixed(0)} ms)`);
+  assert.ok(here.stall > here.took / 2, `worked out in this thread, this thread is kept from anything else (${here.stall.toFixed(0)} of ${here.took.toFixed(0)} ms)`);
+  const apart = await stallOf(false);
+  assert.ok(apart.took > 80, `${apart.took.toFixed(0)} ms`);
+  assert.ok(apart.stall < apart.took / 2, `worked out in a thread of its own, this one is free (${apart.stall.toFixed(0)} of ${apart.took.toFixed(0)} ms)`);
+});
+
+test("a request that waits too long for the numbers is answered with an error, and the answer that comes later does no harm", async () => {
+  const lab = makeLab({ tweak: (plan) => (plan.config.lab.stats.bootstrapResamples = 200_000) });
+  const s = await serve(lab.dbPath, { timeoutMs: 20 });
+  try {
+    const slow = await s.get(`/api/lab/sweeps/${lab.id}`);
+    assert.equal(slow.status, 503);
+    assert.match(slow.data.error, /taking too long/);
+    await new Promise((resolve) => setTimeout(resolve, 600)); // the thread finishes, and what it says is not wanted
+    assert.equal((await s.get(`/api/lab/sweeps/${lab.id}/progress`)).status, 200, "and it goes on: what is quick is answered");
+  } finally {
+    await s.close();
+    lab.clean();
+  }
+});
+
+test("a thread that dies is a 503 for the request it was working on, and the next request has a new one", async () => {
+  const dir = tmp();
+  const s = await serve(path.join(dir, "lab.sqlite"), { workerFile: new URL("./lab-dying-worker.js", import.meta.url) });
+  try {
+    const died = await s.get("/api/lab/sweeps");
+    assert.equal(died.status, 503);
+    assert.match(died.data.error, /cannot be read right now/);
+    const again = await s.get("/api/lab/sweeps");
+    assert.equal(again.status, 200);
+    assert.deepEqual(again.data, { exists: false, sweeps: [] });
+  } finally {
+    await s.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the numbers the page falls back on until the server has told it are the server's", () => {
+  const { dashboard } = CONFIG.lab;
+  for (const [key, value] of Object.entries(DASHBOARD_DEFAULTS)) assert.equal(dashboard[key], value, key);
+  assert.ok(dashboard.maxDutyCycle > 0 && dashboard.maxDutyCycle <= 1);
+  assert.ok(dashboard.requestTimeoutSeconds > 0);
 });

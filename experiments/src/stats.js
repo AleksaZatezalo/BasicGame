@@ -26,10 +26,92 @@ export function resampleIndices(n, resamples, seed) {
   return out;
 }
 
+// The same few sizes come up over and over (a cell has this many seeds, a column of a chart this many runs), and the
+// draws for a size never change: they are kept, as many as fit in a budget of indices (32 MB), the longest unused first.
+const DRAW_BUDGET = 2 ** 23;
+const draws = new Map();
+let kept = 0;
+function indicesFor(n, resamples, seed) {
+  const key = `${n}:${resamples}:${seed}`;
+  let out = draws.get(key);
+  if (out) {
+    draws.delete(key); // so that the Map's order is the order of use
+    draws.set(key, out);
+    return out;
+  }
+  out = resampleIndices(n, resamples, seed);
+  draws.set(key, out);
+  kept += out.length;
+  for (const [oldest, indices] of draws) {
+    if (kept <= DRAW_BUDGET || draws.size === 1) break;
+    draws.delete(oldest);
+    kept -= indices.length;
+  }
+  return out;
+}
+
+/**
+ * Put the k-th smallest (from 0) of `a[lo..hi]` at index k, with nothing larger before it and nothing smaller after
+ * it (quickselect: the rest of the range is only partly in order). `k` must be inside the range.
+ */
+function select(a, lo, hi, k) {
+  while (lo < hi) {
+    // the median of three as the pivot
+    const mid = (lo + hi) >> 1;
+    let t;
+    if (a[mid] < a[lo]) (t = a[mid]), (a[mid] = a[lo]), (a[lo] = t);
+    if (a[hi] < a[lo]) (t = a[hi]), (a[hi] = a[lo]), (a[lo] = t);
+    if (a[hi] < a[mid]) (t = a[hi]), (a[hi] = a[mid]), (a[mid] = t);
+    const pivot = a[mid];
+    let i = lo;
+    let j = hi;
+    while (i <= j) {
+      while (a[i] < pivot) i++;
+      while (a[j] > pivot) j--;
+      if (i <= j) {
+        t = a[i];
+        a[i] = a[j];
+        a[j] = t;
+        i++;
+        j--;
+      }
+    }
+    if (k <= j) hi = j;
+    else if (k >= i) lo = i;
+    else return;
+  }
+}
+
+/**
+ * The quantiles `qs` (ascending) of the first `n` entries of `a`, as `quantile` takes them from a sorted array, without
+ * sorting all of it: only the (at most two for each) values that a quantile interpolates between are picked out.
+ */
+function quantilesOf(a, n, qs) {
+  const wanted = [];
+  for (const q of qs) {
+    const at = q * (n - 1);
+    wanted.push({ at, lo: Math.floor(at), hi: Math.ceil(at) });
+  }
+  let from = 0; // everything before this index is smaller than what is still to find
+  for (const w of wanted) {
+    for (const k of w.lo === w.hi ? [w.lo] : [w.lo, w.hi]) {
+      if (k >= from) {
+        select(a, from, n - 1, k);
+        from = k;
+      }
+    }
+  }
+  return wanted.map((w) => a[w.lo] + (a[w.hi] - a[w.lo]) * (w.at - w.lo));
+}
+
+/** [lo, hi] holding `confidence` of the finite statistics (percentiles); [null, null] if there are none. */
 function interval(statistics, confidence) {
-  const finite = Float64Array.from(statistics.filter(Number.isFinite)).sort();
+  const finite = new Float64Array(statistics.length);
+  let n = 0;
+  for (let i = 0; i < statistics.length; i++) if (Number.isFinite(statistics[i])) finite[n++] = statistics[i];
+  if (n === 0) return [null, null];
   const alpha = (1 - confidence) / 2;
-  return finite.length > 0 ? [quantile(finite, alpha), quantile(finite, 1 - alpha)] : [null, null];
+  return quantilesOf(finite, n, [alpha, 1 - alpha]);
 }
 
 /**
@@ -42,7 +124,7 @@ export function bootstrap(items, statistic, { resamples, confidence, seed }) {
   if (n === 0) return { value: null, lo: null, hi: null, n };
   const value = statistic(items);
   if (n < 2) return { value, lo: null, hi: null, n };
-  const idx = resampleIndices(n, resamples, seed);
+  const idx = indicesFor(n, resamples, seed);
   const picked = new Array(n);
   const statistics = new Array(resamples);
   for (let r = 0; r < resamples; r++) {
@@ -53,7 +135,50 @@ export function bootstrap(items, statistic, { resamples, confidence, seed }) {
   return { value, lo, hi, n };
 }
 
-export const bootstrapMean = (values, options) => bootstrap(values, mean, options);
+/** `bootstrap` of the mean of numbers: the same numbers, a good deal faster. */
+export function bootstrapMean(values, { resamples, confidence, seed }) {
+  const n = values.length;
+  if (n === 0) return { value: null, lo: null, hi: null, n };
+  const value = mean(values);
+  if (n < 2) return { value, lo: null, hi: null, n };
+  const idx = indicesFor(n, resamples, seed);
+  const x = Float64Array.from(values);
+  const statistics = new Float64Array(resamples);
+  for (let r = 0, k = 0; r < resamples; r++) {
+    let sum = 0;
+    for (let j = 0; j < n; j++) sum += x[idx[k++]];
+    statistics[r] = sum / n;
+  }
+  const [lo, hi] = interval(statistics, confidence);
+  return { value, lo, hi, n };
+}
+
+/**
+ * `bootstrap` of w over runs that each hold `continuations` and `terminations`: the statistic is the continuation
+ * probability of the pooled counts, as `continuation` makes it. A resample with no exchange at all has none, and is left out.
+ */
+export function bootstrapContinuation(runs, { resamples, confidence, seed }) {
+  const n = runs.length;
+  const total = (list) => continuation({ continuations: list.reduce((a, r) => a + r.continuations, 0), terminations: list.reduce((a, r) => a + r.terminations, 0) });
+  if (n === 0) return { value: null, lo: null, hi: null, n };
+  const value = total(runs);
+  if (n < 2) return { value, lo: null, hi: null, n };
+  const idx = indicesFor(n, resamples, seed);
+  const kept = Float64Array.from(runs, (r) => r.continuations);
+  const ended = Float64Array.from(runs, (r) => r.terminations);
+  const statistics = new Float64Array(resamples);
+  for (let r = 0, k = 0; r < resamples; r++) {
+    let c = 0;
+    let t = 0;
+    for (let j = 0; j < n; j++, k++) {
+      c += kept[idx[k]];
+      t += ended[idx[k]];
+    }
+    statistics[r] = c + t > 0 ? c / (c + t) : NaN;
+  }
+  const [lo, hi] = interval(statistics, confidence);
+  return { value, lo, hi, n };
+}
 
 /**
  * The mean over the runs of each generation, with a bootstrap interval around it. `series` holds one array per run;
@@ -65,21 +190,19 @@ export const bootstrapMean = (values, options) => bootstrap(values, mean, option
 export function bootstrapSeries(series, { resamples, confidence, seed }) {
   const length = series.reduce((m, s) => Math.max(m, s.length), 0);
   const out = { mean: new Array(length).fill(null), lo: new Array(length).fill(null), hi: new Array(length).fill(null), n: new Array(length).fill(0) };
-  const draws = new Map(); // how many runs -> the indices to resample them with
   const statistics = new Float64Array(resamples);
+  const column = new Float64Array(series.length);
   for (let g = 0; g < length; g++) {
-    const column = [];
-    for (const s of series) if (Number.isFinite(s[g])) column.push(s[g]);
-    const n = column.length;
+    let n = 0;
+    for (const s of series) if (Number.isFinite(s[g])) column[n++] = s[g];
     out.n[g] = n;
     if (n === 0) continue;
-    out.mean[g] = mean(column);
+    out.mean[g] = mean(column.subarray(0, n));
     if (n < 2) continue;
-    let idx = draws.get(n);
-    if (!idx) draws.set(n, (idx = resampleIndices(n, resamples, seed)));
-    for (let r = 0; r < resamples; r++) {
+    const idx = indicesFor(n, resamples, seed);
+    for (let r = 0, k = 0; r < resamples; r++) {
       let sum = 0;
-      for (let j = 0; j < n; j++) sum += column[idx[r * n + j]];
+      for (let j = 0; j < n; j++) sum += column[idx[k++]];
       statistics[r] = sum / n;
     }
     [out.lo[g], out.hi[g]] = interval(statistics, confidence);

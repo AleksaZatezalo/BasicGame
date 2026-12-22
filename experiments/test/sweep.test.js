@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { CONFIG } from "@arena/shared";
 import { World } from "@arena/engine";
-import { LabStore, decode } from "../src/store.js";
+import { LabStore, decode, planHash } from "../src/store.js";
 import { gitInfo, gridCells, openSweep, planSweep, runConfigOf, startSweep } from "../src/sweep.js";
 import { playRun } from "../src/worker.js";
 import { tiny } from "./helpers.js";
@@ -61,15 +61,29 @@ test("a plan can change what a preset says, and refuses what makes no sense", ()
   assert.throws(() => planSweep(CONFIG, { preset: "smoke", generations: 2.5 }), /generations must be a whole number/);
 });
 
-test("the configuration of a plan is the whole of the config but the two numbers a cell sets, and a run's is that with the cell's", () => {
+test("the configuration of a plan is the config but for the two numbers a cell sets and what only says how to run and show a sweep, and a run's is that with the cell's", () => {
   const p = planSweep(CONFIG, { preset: "smoke" });
   assert.equal("killerGain" in p.config, false);
   assert.equal("meanPartnershipSeconds" in p.config, false);
-  assert.deepEqual(p.config.lab, JSON.parse(JSON.stringify(CONFIG.lab)));
+  // the plan spells out its cells, seeds and generations, so `presets` says nothing more; `runner` and `dashboard` change no result
+  const { presets, runner, dashboard, ...experiment } = CONFIG.lab;
+  assert.deepEqual(p.config.lab, JSON.parse(JSON.stringify(experiment)));
+  for (const left of ["presets", "runner", "dashboard"]) assert.equal(left in p.config.lab, false, left);
   assert.equal(p.config.giftCost, CONFIG.giftCost);
   const run = runConfigOf(p)(2);
   assert.deepEqual([run.killerGain, run.meanPartnershipSeconds], [1, 15]);
   assert.doesNotThrow(() => new World(run, { seed: 1 }), "and it is a configuration that the game accepts");
+});
+
+test("changing how a sweep is run or shown does not change what it is, and changing what it is does", () => {
+  const hash = (lab) => planHash(planSweep({ ...CONFIG, lab: { ...CONFIG.lab, ...lab } }, { preset: "smoke" }));
+  const base = hash({});
+  assert.equal(hash({ dashboard: { ...CONFIG.lab.dashboard, pollSecondsWhileRunning: 9 } }), base, "how often the page asks");
+  assert.equal(hash({ runner: { ...CONFIG.lab.runner, staleSeconds: 99 } }), base, "when a sweep counts as abandoned");
+  assert.equal(hash({ presets: { ...CONFIG.lab.presets, full: { cells: "all", seeds: 99, generations: 9 } } }), base, "a preset that was not asked for");
+  assert.notEqual(hash({ population: CONFIG.lab.population + 1 }), base);
+  assert.notEqual(hash({ stats: { ...CONFIG.lab.stats, survivalWindow: 0.5 } }), base);
+  assert.notEqual(hash({ presets: { ...CONFIG.lab.presets, smoke: { ...CONFIG.lab.presets.smoke, seeds: 3 } } }), base, "but the plan of the preset that was asked for is part of it");
 });
 
 // ---- opening a sweep ---------------------------------------------------------------------------------

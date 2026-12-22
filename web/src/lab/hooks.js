@@ -1,15 +1,22 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
+import { versionOf } from './live.js';
 
 const isAbort = (error) => Boolean(error) && error.name === 'AbortError';
 
-/** What changes whenever a sweep has stored something: the map is fetched again when this differs from what is on screen. */
-export const versionOf = (progress) => (progress ? `${progress.generations}:${progress.runsComplete}:${progress.runsError}` : '');
+// The intervals are read when the next look is scheduled, so that the numbers arriving from the server (which may
+// differ from the ones used until then) change how often the page looks without starting everything again.
+function useLatest(value) {
+  const ref = useRef(value);
+  ref.current = value;
+  return ref;
+}
 
-/** The sweeps in the results database, asked for again every so often (a new one may have been started). */
-export function useLabSweeps(everyMs = 15000) {
+/** The sweeps in the results database, asked for again every `everyMs` (a new one may have been started). */
+export function useLabSweeps(everyMs) {
   const [state, setState] = useState({ data: null, error: null, loading: true });
   const [nonce, setNonce] = useState(0);
+  const every = useLatest(everyMs);
 
   useEffect(() => {
     let stopped = false;
@@ -25,7 +32,7 @@ export function useLabSweeps(everyMs = 15000) {
           setState((s) => ({ data: s.data, error, loading: false }));
         }
       }
-      if (!stopped) timer = setTimeout(load, everyMs);
+      if (!stopped) timer = setTimeout(load, every.current);
     };
     setState((s) => ({ data: s.data, error: null, loading: s.data === null }));
     load();
@@ -34,19 +41,20 @@ export function useLabSweeps(everyMs = 15000) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [everyMs, nonce]);
+  }, [every, nonce]);
 
   return { ...state, reload: useCallback(() => setNonce((n) => n + 1), []) };
 }
 
 /**
- * One sweep, kept current: the whole map once, then a look at how far the sweep has got every couple of seconds while
- * it is being worked on (less often otherwise, and not while the tab is hidden), and the map again whenever it has
- * stored something new. The last good answer stays on screen while a request fails.
+ * One sweep, kept current: the whole map once, then a look at how far the sweep has got every `busyMs` while it is
+ * being worked on (every `idleMs` otherwise, and not while the tab is hidden), and the map again whenever it has
+ * stored something new or has stopped being worked on. The last good answer stays on screen while a request fails.
  */
-export function useLiveSweep(sweepId, { busyMs = 2000, idleMs = 10000 } = {}) {
+export function useLiveSweep(sweepId, { busyMs, idleMs }) {
   const [state, setState] = useState({ map: null, progress: null, error: null, loading: sweepId !== null && sweepId !== undefined });
   const [nonce, setNonce] = useState(0);
+  const every = useLatest({ busyMs, idleMs });
 
   useEffect(() => {
     if (sweepId === null || sweepId === undefined) {
@@ -88,7 +96,7 @@ export function useLiveSweep(sweepId, { busyMs = 2000, idleMs = 10000 } = {}) {
         }
       }
       inFlight = false;
-      if (!stopped) timer = setTimeout(loop, running ? busyMs : idleMs);
+      if (!stopped) timer = setTimeout(loop, running ? every.current.busyMs : every.current.idleMs);
     };
 
     // coming back to the tab: look straight away
@@ -105,7 +113,7 @@ export function useLiveSweep(sweepId, { busyMs = 2000, idleMs = 10000 } = {}) {
       controller.abort();
       document.removeEventListener('visibilitychange', wake);
     };
-  }, [sweepId, busyMs, idleMs, nonce]);
+  }, [sweepId, every, nonce]);
 
   return { ...state, version: versionOf(state.progress), reload: useCallback(() => setNonce((n) => n + 1), []) };
 }

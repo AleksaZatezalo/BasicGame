@@ -80,6 +80,8 @@ function chooseSweep(store, name) {
 
 // ---- commands ----------------------------------------------------------------------------------------
 
+const staleOf = (config) => ({ staleMs: config.lab.runner.staleSeconds * 1000 });
+
 async function run(args, io, config) {
   const preset = args.positional[1];
   if (!preset) throw new Error(`run needs a preset: ${Object.keys(config.lab.presets).join(", ")}`);
@@ -105,12 +107,13 @@ async function run(args, io, config) {
     let last = 0;
     const job = startSweep(store, id, {
       workers,
+      runner: config.lab.runner,
       log: (level, message) => io.err(`${level}: ${message}`),
       onProgress: (p) => {
         const now = Date.now();
         if (now - last < io.progressEveryMs) return;
         last = now;
-        const overview = sweepOverview(store, store.sweepById(id), now).progress;
+        const overview = sweepOverview(store, store.sweepById(id), now, staleOf(config)).progress;
         io.out(
           `  ${p.generations}/${p.generationsPlanned} generations, ${p.runsComplete}/${p.runs} runs complete` +
             (overview.rate ? `, ${fmt(overview.rate, 2)} generations/s, about ${clock(overview.etaSeconds)} left` : ""),
@@ -133,7 +136,7 @@ async function run(args, io, config) {
   }
 }
 
-function status(args, io) {
+function status(args, io, config) {
   const store = new LabStore(args.options.db ?? DEFAULT_DB, { readOnly: true });
   try {
     const sweeps = store.listSweeps();
@@ -143,7 +146,7 @@ function status(args, io) {
     }
     const rows = [["name", "preset", "runs", "generations", "state", "commit", "seeds", "cells"]];
     for (const s of sweeps) {
-      const o = sweepOverview(store, s);
+      const o = sweepOverview(store, s, Date.now(), staleOf(config));
       const p = o.progress;
       const cells = new Set(store.runs(s.id).map((r) => r.cell)).size;
       rows.push([s.name, s.preset, `${p.runsComplete}/${p.runs}`, `${p.generations}/${p.generationsPlanned}`, p.running ? `running${p.etaSeconds ? `, ${clock(p.etaSeconds)} left` : ""}` : "idle", `${s.git_commit.slice(0, 10)}${s.git_dirty ? "*" : ""}`, o.seeds, cells]);
@@ -155,7 +158,7 @@ function status(args, io) {
   }
 }
 
-function report(args, io) {
+function report(args, io, config) {
   const store = new LabStore(args.options.db ?? DEFAULT_DB, { readOnly: true });
   try {
     const sweep = chooseSweep(store, args.options.sweep);
@@ -164,7 +167,7 @@ function report(args, io) {
     const metrics = metricsOf(ctx);
     const format = args.options.format ?? "table";
     if (format === "json") {
-      io.out(JSON.stringify({ sweep: sweepOverview(store, sweep), cells }, null, 2));
+      io.out(JSON.stringify({ sweep: sweepOverview(store, sweep, Date.now(), staleOf(config)), cells }, null, 2));
     } else if (format === "csv") {
       const header = [
         "sweep", "kill_gain", "mean_partnership_s", "runs_complete", "runs_planned", "generations_stored", "generations_planned",
@@ -235,8 +238,8 @@ export async function main(argv, io = { out: console.log, err: console.error, pr
       return command ? 0 : 1;
     }
     if (command === "run") return await run(args, io, config);
-    if (command === "status") return status(args, io);
-    if (command === "report") return report(args, io);
+    if (command === "status") return status(args, io, config);
+    if (command === "report") return report(args, io, config);
     if (command === "presets") return presets(io, config);
     io.err(`unknown command "${command}"\n\n${USAGE}`);
     return 1;

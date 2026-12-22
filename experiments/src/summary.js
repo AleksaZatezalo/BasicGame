@@ -1,6 +1,7 @@
+import { CONFIG } from "@arena/shared";
 import { decode } from "./codec.js";
 import { CAUSES } from "./partnerships.js";
-import { bootstrap, bootstrapMean, bootstrapSeries, continuation, margin, neutralShare, threshold, windowStart } from "./stats.js";
+import { bootstrapContinuation, bootstrapMean, bootstrapSeries, continuation, margin, neutralShare, threshold, windowStart } from "./stats.js";
 
 // What a sweep found, summarised from the database: one entry for each cell of the map. Everything is read from the
 // sweep's own stored configuration (the gift's cost and benefit, how many generations count, how the bootstrap runs), not
@@ -177,7 +178,7 @@ export function cellSummaries(store, sweepId, { cell: wanted } = {}) {
     const runs = totalsByCell.get(cell) ?? [];
     const pool = addUp(runs);
     const w = continuation({ continuations: pool.continuations, terminations: pool.terminations });
-    const wBoot = bootstrap(runs, (items) => continuation(addUp(items)), ctx.stats);
+    const wBoot = bootstrapContinuation(runs, ctx.stats);
     const meanMass = ratio(pool.mass_sum, pool.mass_n);
     const limit = meanMass === null ? null : threshold({ benefit: ctx.benefit, cost: ctx.cost, killerGain, meanMass });
     const total = pool.separation + pool.betrayal + pool.third_party + pool.inactivity + pool.generation_end;
@@ -301,7 +302,7 @@ export function cellDetail(store, sweepId, cell) {
 }
 
 /** The sweep as a whole: what it is and how far it has got. */
-export function sweepOverview(store, sweep, now = Date.now()) {
+export function sweepOverview(store, sweep, now = Date.now(), { staleMs = CONFIG.lab.runner.staleSeconds * 1000 } = {}) {
   const ctx = sweepContext(sweep);
   const progress = store.progress(sweep.id);
   const sessionSeconds = progress.sessionMs === null ? 0 : Math.max(0, ((progress.heartbeatMs ?? now) - progress.sessionMs) / 1000);
@@ -329,7 +330,7 @@ export function sweepOverview(store, sweep, now = Date.now()) {
     gift: { benefit: ctx.benefit, cost: ctx.cost },
     progress: {
       ...progress,
-      running: progress.state === "running" && progress.heartbeatMs !== null && now - progress.heartbeatMs < 15000,
+      running: progress.state === "running" && progress.heartbeatMs !== null && now - progress.heartbeatMs < staleMs,
       rate,
       etaSeconds: rate && remaining > 0 ? remaining / rate : null,
     },

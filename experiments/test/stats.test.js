@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mulberry32 } from "@arena/engine";
 import { CONFIG } from "@arena/shared";
-import { bootstrap, bootstrapMean, bootstrapSeries, continuation, margin, mean, neutralShare, quantile, resampleIndices, threshold, windowStart } from "../src/stats.js";
+import { bootstrap, bootstrapContinuation, bootstrapMean, bootstrapSeries, continuation, margin, mean, neutralShare, quantile, resampleIndices, threshold, windowStart } from "../src/stats.js";
 
 const options = { resamples: 2000, confidence: 0.95, seed: 1 };
 const near = (a, b, tolerance = 1e-9, message = "") => assert.ok(Math.abs(a - b) <= tolerance, `${message} ${a} is not within ${tolerance} of ${b}`);
@@ -205,4 +205,104 @@ test("the margin is w minus the threshold, and nothing when either is not known"
   assert.equal(margin(null, 0.5), null);
   assert.equal(margin(0.5, null), null);
   assert.equal(margin(0.5, NaN), null);
+});
+
+// ---- the fast paths give the numbers that the plain definition gives --------------------------------------
+
+// The bootstrap written out as the definition says: draw, take the statistic, sort, read the percentiles.
+function reference(items, statistic, { resamples, confidence, seed }) {
+  const n = items.length;
+  const idx = resampleIndices(n, resamples, seed);
+  const statistics = [];
+  for (let r = 0; r < resamples; r++) {
+    const picked = [];
+    for (let j = 0; j < n; j++) picked.push(items[idx[r * n + j]]);
+    const v = statistic(picked);
+    if (Number.isFinite(v)) statistics.push(v);
+  }
+  statistics.sort((a, b) => a - b);
+  const alpha = (1 - confidence) / 2;
+  return statistics.length === 0 ? { lo: null, hi: null } : { lo: quantile(statistics, alpha), hi: quantile(statistics, 1 - alpha) };
+}
+
+const random = (seed) => {
+  let x = seed;
+  return () => ((x = (Math.imul(x, 1664525) + 1013904223) >>> 0) / 2 ** 32);
+};
+
+test("the bootstrap of a mean is what the definition gives, for samples of every size and for many ties", () => {
+  const rand = random(7);
+  for (const n of [2, 3, 5, 8, 13, 30]) {
+    for (const ties of [false, true]) {
+      const values = Array.from({ length: n }, () => (ties ? Math.floor(rand() * 3) / 4 : rand()));
+      for (const { resamples, confidence } of [{ resamples: 1000, confidence: 0.95 }, { resamples: 101, confidence: 0.9 }, { resamples: 7, confidence: 0.5 }, { resamples: 1, confidence: 0.95 }, { resamples: 2, confidence: 0.99 }]) {
+        const options = { resamples, confidence, seed: 11 };
+        const fast = bootstrapMean(values, options);
+        const slow = reference(values, mean, options);
+        assert.equal(fast.lo, slow.lo, `n ${n} ties ${ties} resamples ${resamples}: lo`);
+        assert.equal(fast.hi, slow.hi, `n ${n} ties ${ties} resamples ${resamples}: hi`);
+        assert.deepEqual(fast, { ...bootstrap(values, mean, options) }, "and the general one, which it is a shortcut for");
+        assert.equal(fast.value, mean(values));
+      }
+    }
+  }
+});
+
+test("the bootstrap of w over runs is what the definition gives, and leaves out a resample that has no exchange", () => {
+  const rand = random(3);
+  const pooled = (list) => continuation({ continuations: list.reduce((a, r) => a + r.continuations, 0), terminations: list.reduce((a, r) => a + r.terminations, 0) });
+  for (const n of [2, 4, 9, 30]) {
+    const runs = Array.from({ length: n }, () => ({ continuations: Math.floor(rand() * 300), terminations: Math.floor(rand() * 200), other: 5 }));
+    const options = { resamples: 800, confidence: 0.95, seed: 5 };
+    const fast = bootstrapContinuation(runs, options);
+    const slow = reference(runs, pooled, options);
+    assert.equal(fast.value, pooled(runs));
+    assert.equal(fast.lo, slow.lo);
+    assert.equal(fast.hi, slow.hi);
+    assert.equal(fast.n, n);
+  }
+  // runs with nothing in them: there is no w, in any resample
+  assert.deepEqual(bootstrapContinuation([{ continuations: 0, terminations: 0 }, { continuations: 0, terminations: 0 }], { resamples: 50, confidence: 0.95, seed: 1 }), { value: null, lo: null, hi: null, n: 2 });
+  // one run among empty ones: some resamples miss it, and are left out
+  const mixed = bootstrapContinuation([{ continuations: 3, terminations: 1 }, { continuations: 0, terminations: 0 }, { continuations: 0, terminations: 0 }], { resamples: 400, confidence: 0.95, seed: 2 });
+  assert.equal(mixed.value, 0.75);
+  assert.deepEqual([mixed.lo, mixed.hi], [0.75, 0.75], "every resample that has the run in it says 3/4");
+  assert.deepEqual(bootstrapContinuation([], { resamples: 5, confidence: 0.95, seed: 1 }), { value: null, lo: null, hi: null, n: 0 });
+  assert.deepEqual(bootstrapContinuation([{ continuations: 1, terminations: 1 }], { resamples: 5, confidence: 0.95, seed: 1 }), { value: 0.5, lo: null, hi: null, n: 1 });
+});
+
+test("the band of a series is what the definition gives at every generation", () => {
+  const rand = random(19);
+  const series = Array.from({ length: 12 }, (_, r) => Array.from({ length: 9 }, (__, g) => (r > 8 && g > 5 ? undefined : g === 4 && r % 3 === 0 ? null : rand())));
+  const options = { resamples: 300, confidence: 0.95, seed: 4 };
+  const band = bootstrapSeries(series, options);
+  for (let g = 0; g < 9; g++) {
+    const column = series.map((s) => s[g]).filter((v) => Number.isFinite(v));
+    assert.equal(band.n[g], column.length);
+    assert.equal(band.mean[g], mean(column));
+    if (column.length >= 2) {
+      const slow = reference(column, mean, options);
+      assert.equal(band.lo[g], slow.lo, `generation ${g}: lo`);
+      assert.equal(band.hi[g], slow.hi, `generation ${g}: hi`);
+    } else assert.deepEqual([band.lo[g], band.hi[g]], [null, null]);
+  }
+});
+
+test("the draws that are kept for a size do not change the answer, however many sizes come and go (and are let go of)", () => {
+  const options = { resamples: 2000, confidence: 0.95, seed: 8 };
+  const sample = (n) => Array.from({ length: n }, (_, i) => Math.sin(i * 7 + n));
+  const first = new Map();
+  // 99 sizes of 2,000 resamples are about 10 million indices, more than are kept
+  for (let round = 0; round < 2; round++) {
+    for (let n = 2; n <= 100; n++) {
+      const r = bootstrapMean(sample(n), options);
+      if (round === 0) first.set(n, r);
+      else assert.deepEqual(r, first.get(n), `n ${n}, round ${round}`);
+    }
+  }
+  // one size that is over what is kept on its own is worked out and used all the same
+  const big = bootstrapMean(sample(2), { resamples: 4_200_000, confidence: 0.9, seed: 2 });
+  assert.equal(big.n, 2);
+  assert.ok(big.lo <= big.value && big.value <= big.hi);
+  assert.deepEqual(bootstrapMean(sample(5), options), bootstrapMean(sample(5), options));
 });

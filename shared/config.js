@@ -140,6 +140,22 @@ export const CONFIG = deepFreeze({
       seed: 20240601, // for the bootstrap's own random numbers, so a report is the same every time it is made
     },
 
+    // How a sweep is run from the command line, and how the /lab page follows one. None of this, and none of `presets`,
+    // changes a result, so none of it is recorded as part of what a sweep was made from (and changing it does not stop
+    // a sweep from being continued).
+    runner: {
+      heartbeatSeconds: 2, // a sweep that is running says that it is alive this often
+      staleSeconds: 20, // one that has said nothing for this long is not being worked on: another process may take it over, and the page says it is not running
+      graceSeconds: 30, // workers that are asked to stop get this long to finish their generation, then they are killed
+    },
+    dashboard: {
+      pollSecondsWhileRunning: 2, // how often the page asks how far a sweep has got while it is being worked on...
+      pollSecondsIdle: 10, // ...and while it is not
+      sweepListSeconds: 15, // how often the page asks which sweeps there are
+      maxDutyCycle: 0.2, // the server spends at most this share of one thread recomputing the numbers of a sweep that is running
+      requestTimeoutSeconds: 120, // a request that has waited this long for the numbers is answered with an error
+    },
+
     // The sweep: every pair from these two lists is one cell of the map.
     grid: {
       killerGain: [0, 0.25, 0.5, 0.75, 1], // how much a killer gains from what it eats

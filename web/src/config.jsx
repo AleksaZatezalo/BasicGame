@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { api } from './api.js';
 import { arena } from './arenaSocket.js';
+import { DASHBOARD_DEFAULTS } from './lab/live.js';
 
 // Used until GET /api/config answers (and whenever a field is missing from it).
 export const DEFAULT_CONFIG = {
@@ -18,6 +19,7 @@ export const DEFAULT_CONFIG = {
     maxNameLength: 32,
     maxPrintLines: 50,
   },
+  lab: { dashboard: DASHBOARD_DEFAULTS },
 };
 
 function merge(base, extra) {

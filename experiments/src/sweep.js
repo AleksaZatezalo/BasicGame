@@ -2,6 +2,7 @@ import { execFileSync, fork } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { CONFIG } from "@arena/shared";
 import { canonical, planHash } from "./store.js";
 
 const WORKER = fileURLToPath(new URL("./worker.js", import.meta.url));
@@ -31,7 +32,8 @@ export function gridCells(config, mode) {
 /**
  * What a sweep is: a preset of the config (or that preset with some of its numbers replaced), as a list of cells, the seeds
  * 1..n, and how many generations each run plays. The configuration that goes with the plan is the whole of `config` except
- * the two numbers that the cells vary.
+ * the two numbers that the cells vary, and the parts of `lab` that say how to run and show a sweep, not what it is
+ * (`presets`, which the plan already spells out, `runner` and `dashboard`).
  */
 export function planSweep(config, { preset, name = preset, seeds, generations, cells } = {}) {
   const base = config.lab.presets[preset];
@@ -42,11 +44,13 @@ export function planSweep(config, { preset, name = preset, seeds, generations, c
   }
   const grid = gridCells(config, spec.cells);
   // eslint-disable-next-line no-unused-vars
-  const { killerGain, meanPartnershipSeconds, ...rest } = config;
+  const { killerGain, meanPartnershipSeconds, lab, ...rest } = config;
+  // eslint-disable-next-line no-unused-vars
+  const { presets, runner, dashboard, ...experiment } = lab;
   return {
     name,
     preset,
-    config: JSON.parse(canonical(rest)), // a plain copy, so that what is stored is what was used
+    config: JSON.parse(canonical({ ...rest, lab: experiment })), // a plain copy, so that what is stored is what was used
     cells: grid.cells,
     axes: grid.axes,
     seeds: Array.from({ length: spec.seeds }, (_, i) => i + 1),
@@ -108,7 +112,11 @@ export const defaultWorkers = () => Math.max(1, os.availableParallelism());
  * Returns {finished, stop}: `finished` is a promise of {complete, errors, stopped, generations}, and stop() asks the
  * workers to end after the generation they are playing.
  */
-export function startSweep(store, sweepId, { workers = defaultWorkers(), log = () => {}, onProgress = null, stopAfter = Infinity, heartbeatMs = 2000, staleMs = 20000, graceMs = 30000, now = Date.now } = {}) {
+export function startSweep(
+  store,
+  sweepId,
+  { workers = defaultWorkers(), log = () => {}, onProgress = null, stopAfter = Infinity, runner = CONFIG.lab.runner, heartbeatMs = runner.heartbeatSeconds * 1000, staleMs = runner.staleSeconds * 1000, graceMs = runner.graceSeconds * 1000, now = Date.now } = {},
+) {
   if (!store.beginSession(sweepId, { workers, now: now(), staleMs })) throw new Error("another process is working on this sweep (it reported in a moment ago)");
   store.releaseRuns(sweepId);
   const queue = store.runs(sweepId).filter((r) => r.status !== "complete");

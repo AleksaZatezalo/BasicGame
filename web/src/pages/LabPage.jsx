@@ -1,12 +1,14 @@
 import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { EmptyState, ErrorBox, Spinner } from '../components/Feedback.jsx';
+import { useConfig } from '../config.jsx';
 import { useDocumentTitle } from '../hooks.js';
 import CellPanel from '../lab/CellPanel.jsx';
 import ChartFrame from '../lab/ChartFrame.jsx';
 import { count, fixed, seconds } from '../lab/format.js';
 import Heatmap from '../lab/Heatmap.jsx';
 import { useLabCell, useLabSweeps, useLiveSweep } from '../lab/hooks.js';
+import { pollingFrom } from '../lab/live.js';
 import { boundarySummary, defaultMetric, grid, mapRows, metricTitle, orderMetrics } from '../lab/model.js';
 
 const whole = (text) => (/^\d+$/.test(text ?? '') ? Number(text) : null);
@@ -20,7 +22,9 @@ function defaultSweep(sweeps) {
 
 export default function LabPage() {
   useDocumentTitle('Lab');
-  const sweeps = useLabSweeps();
+  const { config } = useConfig();
+  const polling = useMemo(() => pollingFrom(config.lab?.dashboard), [config]);
+  const sweeps = useLabSweeps(polling.sweepListMs);
   return (
     <div className="page page-wide lab">
       <div className="page-head">
@@ -29,12 +33,12 @@ export default function LabPage() {
           Results of the evolution experiment: the strategies&apos; shares and what the partnerships did as how much a killer gains and how long partnerships last were varied. This page only reads the results.
         </p>
       </div>
-      <LabBody sweeps={sweeps} />
+      <LabBody sweeps={sweeps} polling={polling} />
     </div>
   );
 }
 
-function LabBody({ sweeps }) {
+function LabBody({ sweeps, polling }) {
   const { data, error, loading, reload } = sweeps;
   if (!data && loading) return <Spinner label="Loading results…" />;
   if (!data) return <ErrorBox error={error} onRetry={reload} />;
@@ -46,7 +50,7 @@ function LabBody({ sweeps }) {
           <span>The list of sweeps could not be refreshed. What is shown is the last answer.</span>
         </ErrorBox>
       ) : null}
-      <Lab list={data.sweeps} />
+      <Lab list={data.sweeps} polling={polling} />
     </>
   );
 }
@@ -64,7 +68,7 @@ function NothingYet({ exists }) {
   );
 }
 
-function Lab({ list }) {
+function Lab({ list, polling }) {
   const [params, setParams] = useSearchParams();
   const set = useCallback(
     (changes) =>
@@ -84,7 +88,7 @@ function Lab({ list }) {
 
   const requested = whole(params.get('sweep'));
   const sweepId = list.some((s) => s.id === requested) ? requested : defaultSweep(list);
-  const live = useLiveSweep(sweepId);
+  const live = useLiveSweep(sweepId, polling);
   const { map } = live;
 
   const metrics = useMemo(() => (map ? orderMetrics(map.metrics, map.sweep) : []), [map]);
@@ -118,7 +122,7 @@ function Lab({ list }) {
             ))}
           </select>
         </label>
-        <LiveStatus sweep={overview} progress={live.progress} error={live.error} />
+        <LiveStatus sweep={overview} progress={live.progress} error={live.error} computedAt={map?.computedAt} />
       </div>
 
       {!map && live.loading ? <Spinner label="Loading the sweep…" /> : null}
@@ -186,7 +190,7 @@ function Lab({ list }) {
   );
 }
 
-function LiveStatus({ sweep, progress, error }) {
+function LiveStatus({ sweep, progress, error, computedAt }) {
   const p = progress ?? sweep.progress;
   const finished = p.runs > 0 && p.runsComplete === p.runs;
   const state = p.running ? 'running' : finished ? 'finished' : 'idle';
@@ -206,6 +210,7 @@ function LiveStatus({ sweep, progress, error }) {
         {state === 'running' && p.rate ? <span>{fixed(p.rate, 2)} generations/s</span> : null}
         {state === 'running' && p.etaSeconds ? <span>about {seconds(p.etaSeconds)} left</span> : null}
         {state === 'running' && p.workers ? <span>{p.workers} workers</span> : null}
+        {state === 'running' && computedAt ? <span title="While a sweep is being worked on, the server does not work out the map and the charts again at every request, so what is shown can be a few seconds behind">figures as of {new Date(computedAt).toLocaleTimeString()}</span> : null}
         {state === 'idle' && p.heartbeatMs ? <span>last activity {new Date(p.heartbeatMs).toLocaleString()}</span> : null}
         {p.runsError > 0 ? <span className="lab-warn">{count(p.runsError)} runs stopped with an error</span> : null}
         {error ? <span className="lab-warn">connection lost, retrying</span> : null}
