@@ -1,0 +1,332 @@
+# Blob Arena
+
+A persistent, real-time, Agar.io-style arena where you don't steer: you upload a **Python strategy** and your blob plays strictly by it. Everyone watches the same shared world. When your blob is eaten you read the post-mortem, upload a better strategy and rejoin. The game never ends.
+
+Besides moving, a blob can do two things, and your strategy decides when. It can **feed**: spit a pellet of its own mass toward another blob, which is how gifts, trust and reciprocity happen. And it can **split**: halve itself and shoot the new half toward a target, to lunge at prey or to get away. (In the API these are `eject` and `split`, next to `move`.)
+
+The aim is to make game theory observable: incomplete information, Bayesian belief updating, repeated interaction, reciprocity and trust, and how a population of strategies evolves as players react to each other.
+
+## Quick start
+
+Requires Node.js 24 or newer. Nothing else: no system Python, no database server.
+
+```bash
+npm install
+npm run build      # builds the web app (once, and again after changing web/)
+npm start          # open http://localhost:3737
+```
+
+Then: register, open **Play**, choose an example (Forager is a gentle first one), press **Validate**, **Save as new version** and **Spawn**, and watch your blob. When it is eaten the post-mortem tells you who ate it and what your strategy believed at the time.
+
+You don't need an account, or a blob, to watch: the arena at `/` shows the live field to everyone. Click a blob, or its name on the leaderboard, to pin the camera to it. The arena starts with 20 house bots; choose how many, or which ones, with `npm start -- --bots 30` or `npm start -- --bots friendly_tft:10,hunter:5` (details under [Running](#running)).
+
+The first start takes a few seconds while the strategy sandbox boots. If something else already uses port 3737, pick another: `PORT=4000 npm start`. The server accepts connections from this machine only; see [`BIND_ADDRESS`](#running) before changing that, because it runs code that other people upload.
+
+**Status:** working end to end. 103 automated tests pass (29 for the engine rules; 74 for the sandbox, API, game flow, spectating, house bots, docs and examples). The web app has been driven in a real browser against the real server, and a load test with 196 blobs and 30 watchers held the 20 Hz tick at about 2 ms per tick with nothing dropped. Not done: running it on the public internet, an independent review of the sandbox (see [the caveat](#strategy-sandbox)), and phone layouts.
+
+## Rules
+
+The numbers are the defaults in `shared/config.js`. The website's **Docs → Rules** page is the full, step-by-step version, generated from that file so it can't disagree with the code ([`docs/rules.md`](docs/rules.md)).
+
+**World**
+- One shared, walled 3000 × 3000 arena. It never resets and has no winner; players come and go.
+- The server simulates it at 20 ticks/s whether or not anyone is watching. Closing your browser doesn't remove your blob.
+- Every strategy is called 5 times a second (every 4th tick), all on the same snapshot. `move` stays in effect until the next call; `split` and `eject` fire once per call. Each tick then resolves, in order: actions, movement, your own cells separating or merging, eating, food regrowth, upkeep and events.
+- Capacity is 200 live blobs (`capacity` in the config, house bots included). Extra players queue in order.
+
+**Blobs**
+- One account = one live blob = one strategy. A blob can split into up to 8 *cells*; all share the strategy and its memory.
+- `radius = 2·√mass`. Speed falls with size: `1200/√mass` units/s. A cell sees every object whose *edge* is within `400 + 5·radius` of its centre, so big blobs see farther. A strategy receives the union over its cells, cut to the nearest 100 cells and 60 pellets.
+- A cell **eats** another when its mass is at least 1.2× the other's and the other's centre is inside it. The eater takes all of the prey's mass. Cells that can't eat each other overlap freely.
+- A player's own cells push apart until they can recombine (20 s after a split). After that the lighter ones drift toward the heaviest ready cell and merge on contact.
+- A blob **dies** when its last cell is eaten, when its strategy is removed for repeated faults, or when you terminate it. Upkeep never shrinks a cell below 20 mass.
+
+**Actions** (returned by the strategy, all optional; angles in radians, 0 = +x, y grows downward)
+- `move` steers every cell toward an angle. Omit it to stop.
+- `split` (halve and shoot): every cell with mass ≥ 60 halves itself and shoots the new half toward an angle (4× speed, decaying over 0.5 s; 1 s cooldown). The shot half is an ordinary cell, so it still needs the 1.2× rule to eat: splitting buys reach, not strength.
+- `eject` (feed): every cell with mass ≥ 40 spits a pellet toward an angle (300 units/s, at rest within 1 s, about 150 units away; 0.2 s cooldown). It pays 12 mass and the pellet carries 10. Whoever touches the pellet absorbs it, which is how you feed another blob, or bait one.
+
+**Food**
+- The arena is a 10 × 10 grid of patches. Each patch regrows 1-mass pellets according to its own stock (capacity 30): an emptied patch regrows slowly, a half-full one fastest, and a small seed rate stops any patch dying for good. Stripping a patch hurts everyone who feeds there.
+
+**Upkeep**
+- Each player loses `0.00005 · M^1.5` mass per second, where `M` is their total mass across all cells. It grows faster than mass and is charged per player, so splitting yourself doesn't help, but two players holding 500 each pay about 29% less than one holding 1000. Mass held by a partner therefore saves upkeep; the ejection loss is the entry fee, and the partner can keep the mass or get eaten. Upkeep also caps blob size in a world that never ends.
+
+**Life cycle**
+- Spawn at a random spot (the best of 12 candidates for free space) with 100 mass and 3 s protection (can't eat or be eaten by blobs).
+- On death you get a **post-mortem**: who ate you, age, peak mass, your last 30 s, your final `mem` and `print()` output. Pick any of your strategies, or upload a new one, and respawn after 5 s.
+- Every upload is an immutable version, and a live blob keeps the version it spawned with.
+- **Terminate**: you can end your own blob at any time (the *Terminate blob* button on the Play page and the arena, or `POST /api/terminate`), for example to swap in a new version. It is a death like any other, with a post-mortem and the same respawn wait; the mass just disappears, and nobody is credited with a kill. A queued player can leave the queue the same way.
+- **House bots**: a configurable number (default 20) of the example strategies always run, so a fresh install has a populated arena. You choose the number, or the exact mix, when you start the server (see [Running](#running)). They respawn automatically, are tagged `bot`, and are left out of the history board.
+
+**Visibility and leaderboard**
+- A strategy sees only what's inside its vision, never the leaderboard and never names: other players are opaque ids that change when they respawn.
+- Humans see everything. The full field is live for anyone who opens the arena, logged in or not, with or without a blob, and so are the leaderboards. A viewer can pin a blob to follow it. None of this reaches the strategies: only the blob's own vision does.
+- *Live board*: living players ranked by total mass, with name, owner, age and kills (a kill is eating a player's last cell).
+- *History board*: per strategy version, peak mass (default sort), longest life and kills, over 24 h or all time.
+- `NAME` is drawn inside the blob and shown in both boards.
+
+## Writing a strategy
+
+A strategy is one Python file that defines `NAME` and `tick`:
+
+```python
+NAME = "My Strategy"        # 1-16 characters: letters, digits, space, _ - .
+
+def tick(view, mem, rng):   # called 5 times a second
+    return {"move": 0.0}    # any of "move", "split", "eject"; or None to keep the last move
+```
+
+| Argument | Contents |
+|---|---|
+| `view.t` | seconds since you spawned |
+| `view.world` | `width`, `height` |
+| `view.me` | `id`, `x`, `y` (mass-weighted centre), `mass`, `cells` (each with `id`, `x`, `y`, `mass`, `vx`, `vy`) |
+| `view.blobs` | other cells in vision, nearest first, at most 100: `owner`, `x`, `y`, `mass`, `vx`, `vy`. `owner` is an opaque id, stable for that player's life and new after they respawn |
+| `view.food` | pellets in vision, nearest first, at most 60: `x`, `y`, `mass` |
+| `view.events` | what you saw since your last call (below) |
+| `mem` | a dict that persists between calls (JSON types, 8 KB max) and resets at death. All your state lives here, beliefs included |
+| `rng` | a seeded `random.Random`; use it instead of `import random` |
+
+Events each have a `type`: `eject` and `split` (`owner`, `x`, `y`, `angle`); `absorbed` (`owner`'s ejected pellet was absorbed by `by`; also `mass`); `eaten` (`owner` was eaten by `by`).
+
+The engine reports raw observations only, never labels such as "threat" or "ally". Inference, Bayesian updating included, is your code. `print()` output is captured (the first 10 lines of each call, the last 50 of a life) and shown in the editor and the post-mortem.
+
+Limits: Python 3.14 (bundled with Pyodide), no third-party packages; imports limited to `math`, `statistics`, `collections`, `itertools`, `functools`, `heapq`, `bisect`; no file, network or process access; 20 KB source; 10 ms per call. A call that overruns or raises is skipped (the blob keeps its last move); 20 in a row remove the blob. The module is run again on every call, so only `mem` survives from one call to the next.
+
+The full reference is [`docs/strategy-api.md`](docs/strategy-api.md), also on the website under **Docs → Writing a strategy**.
+
+A minimal Bayesian giver: keep a Beta(a, b) belief per neighbour that they repay a gift, update it with Bayes' rule, and give only while the expected value is positive. (`examples/bayes_trader.py` is the fuller version, which also learns what to expect from strangers.)
+
+```python
+import math
+
+NAME = "Bayes Trader"
+
+COST = 12       # mass paid per gift (the eject cost)
+BENEFIT = 36    # what a repaid gift is worth to us (our own assumption)
+WINDOW = 20     # seconds we wait for a repayment
+
+
+def tick(view, mem, rng):
+    me = view.me
+    trust = mem.setdefault("trust", {})      # owner id -> [a, b]: Beta(a, b) belief that they repay a gift
+    waiting = mem.setdefault("waiting", {})  # owner id -> when their repayment clock started
+
+    def belief(owner):
+        return trust.setdefault(owner, [1, 1])   # uniform prior
+
+    def p(owner):
+        a, b = belief(owner)
+        return a / (a + b)                       # posterior mean
+
+    # Bayes' rule for a Bernoulli outcome: repayment -> a+1, silence past the window -> b+1
+    for e in view.events:
+        if e.type != "absorbed" or e.owner == e.by:
+            continue
+        if e.owner == me.id:                          # my gift reached them
+            waiting[e.by] = view.t
+        elif e.by == me.id and e.owner in waiting:    # they paid me back
+            belief(e.owner)[0] += 1
+            del waiting[e.owner]
+    for owner in list(waiting):
+        if view.t - waiting[owner] > WINDOW:
+            belief(owner)[1] += 1
+            del waiting[owner]
+
+    def toward(o):
+        return math.atan2(o.y - me.y, o.x - me.x)
+
+    # run from anything that can eat me
+    for b in view.blobs:
+        if b.mass >= me.mass * 1.2 and math.hypot(b.x - me.x, b.y - me.y) < 400:
+            return {"move": toward(b) + math.pi}
+
+    # feed the most trusted neighbour while expected value is positive
+    partners = [b for b in view.blobs
+                if b.mass < me.mass * 1.2 and b.owner not in waiting and p(b.owner) * BENEFIT > COST]
+    if partners and me.mass > 200 and view.t - mem.get("last_gift", -1e9) > 2:
+        best = max(partners, key=lambda b: p(b.owner))
+        mem["last_gift"] = view.t
+        return {"move": toward(best), "eject": toward(best)}
+
+    if view.food:
+        return {"move": toward(view.food[0])}
+    return {"move": rng.random() * 2 * math.pi}
+```
+
+## Website (React)
+
+| Route | What it is |
+|---|---|
+| `/` | **Arena**: the live canvas for everyone, with no account needed, showing the whole arena by default. Names are drawn inside blobs; pan, zoom, a minimap and the top-10 leaderboard. **Click a blob, or a row of the leaderboard, to pin it**: the camera follows it, it gets a gold halo and a name label, and a card shows its mass, rank and owner with *Follow* (after you drag away) and *Unpin*. *Show vision* draws how far the followed blob sees. When a pinned blob is eaten or terminated the pin is dropped, with a note. While your own blob is alive the camera follows it, *Follow me* returns to it, and the status panel has a *Terminate blob* button (with a confirmation). |
+| `/play` | **Play**: code editor with Python highlighting. *Validate* runs the upload checks plus a dry run on six sample situations and reports errors, run time and `print()` output. *Save as new version* stores it; *Spawn* puts your blob in the arena; *Terminate blob* ends it, and a queued player gets *Leave the queue*. Pick an example from the list to start from it. |
+| `/leaderboard` | Live and history boards. Each row of the live board has a *Watch* button that takes you to that blob in the arena. |
+| `/lives`, `/lives/:id` | Your past lives, and the post-mortem (owner only): killer, mass chart, last 30 s on a map, final `mem`, `print()` output. |
+| `/docs/rules`, `/docs/strategy-api`, `/docs/concepts` | Rules, the API reference and the game-theory concepts. |
+| `/docs/examples`, `/docs/examples/:slug` | The example strategies. Each card shows a summary, the concepts it illustrates and a level; each opens to the full source with **Copy**, **Open in editor** and a "what to try" note. |
+| `/login`, `/register`, `/account` | Accounts, and your API token for uploads from the command line. |
+
+Docs are Markdown files in `docs/`, and numbers in them are `{{tokens}}` that the server fills in from `shared/config.js` when it serves them (a test fails on an unknown token). Examples are `.py` files in `examples/`, each starting with a docstring (title, `summary:`, `concepts:`, `level:`, `try:`) that its card is built from. The same files run as house bots, and `npm test` validates and plays every example, so the docs can't rot.
+
+## Example strategies
+
+| Example | Level | What it does | Illustrates |
+|---|---|---|---|
+| `wanderer` | beginner | Random heading, held for a few seconds; eats whatever it bumps into | baseline, randomised play |
+| `forager` | beginner | Best pellet by mass per distance; runs from anything that can eat it | optimal foraging, flight |
+| `free_rider` | beginner | Forages, stands still when a pellet is aimed at it, never gives | defection; a test subject for the others |
+| `hunter` | intermediate | Chases the nearest edible cell and splits to lunge when it's in reach | predator-prey, pursuit-evasion |
+| `patch_bandit` | intermediate | Keeps a Beta belief per patch and samples it to pick where to graze | exploration vs exploitation, Thompson sampling |
+| `tit_for_tat` | intermediate | Feeds whoever fed it last, ignores everyone else | reciprocity, repeated games |
+| `friendly_tft` | intermediate | Opens with a gift to any player at least 80% of its size, repays gifts one for one, gives nothing to a taker; hunts every player that is smaller | tit-for-tat, niceness, reciprocity, predator-prey |
+| `resident` | intermediate | Holds one patch, chases smaller intruders, flees bigger ones, rests the patch to let it regrow | territoriality, Hawk-Dove-Bourgeois, the commons |
+| `bayes_trader` | advanced | Gives to neighbours it expects to repay; learns about each neighbour and about strangers | Bayesian updating, trust game, reputation |
+| `kingmaker` | advanced | Feeds the runner-up so the leader can't eat it | balance of power, collective action |
+
+## Design intent
+
+Several rules exist for game-theory reasons, so don't simplify them away.
+
+| Rule | Why it's there |
+|---|---|
+| Superlinear upkeep, charged per player | The source of cooperative surplus: you can only cut upkeep by holding mass in someone else's blob. It also caps blob size. |
+| Ejecting loses about 17% | The entry fee for cooperation: only durable partnerships pay, so reciprocity and trust matter. |
+| Opaque per-life ids, no names visible to strategies | Reputation is earned by behaviour and reset by death (a fresh identity costs you your mass). No chat or team tags, so alliances stay implicit. |
+| Strategy locked for the life, leaderboard hidden from blobs | Commitment: blobs act strictly by their rules. Humans adapt only between lives, which is the outer best-response loop. |
+| Raw events, `mem` and a seeded `rng` | Any learning rule can be written (Bayesian updating, bandits, regret matching) without the engine labelling anyone friend or foe. |
+| 1.2× eating rule; vision grows and speed falls with size | Predator-prey and pursuit-evasion, plus balance-of-power pressure against the biggest blob. |
+| Food regrowth depends on stock | Commons problem: overgrazing hurts everyone, and territories can emerge. |
+| A world that never ends | Indefinite horizon: no last round to unravel cooperation; death is the only stopping rule. |
+| All numbers in one versioned config | A mechanism-design lab: change one rule and watch the population respond. Each life records the config version. |
+
+### What the examples do together (early observations)
+
+From a few headless runs (`server/scripts/simulate.js`, 27 blobs, 10 to 15 simulated minutes, a handful of seeds). These are observations, not tuning:
+
+- Predation works as designed: the Wanderer control is eaten every 30 to 40 s, and Hunters collect most of those kills. Every strategy that looks at its surroundings out-grows it.
+- **Cooperation happens, but doesn't clearly pay.** In a mixed arena only Bayes Trader, Kingmaker and Friendly TFT give anything. Bayes Traders mostly feed each other (about 340 of 450 mass given in one run), because strangers rarely repay and the learned prior falls. Tit For Tat is never given anything, so it never gives. Friendly TFT is the nice opener: in three runs of 15 blobs for 600 simulated seconds it and Bayes Trader traded 340 to 860 mass each way, and neither finished heavier than the Forager (Friendly TFT's mean mass was 491 to 692 against 700 to 791). Against 8 Free Riders, 8 Friendly TFTs gave 340 mass in all, which is one opening gift per Free Rider met, and nothing after that. The Free Riders finished heavier (697 against 575). A newcomer at 100 mass is prey to anything grown: in a run of 12 Friendly TFTs all 13 deaths were one copy hunting another's respawn. Gifting costs 17% and the upkeep saving is modest, so it doesn't clearly pay yet. Whether to strengthen the incentive is a design decision, not a bug.
+- The commons effect depends on the neighbourhood: a Resident that never rests did much worse than one that does on one seed and slightly better on another.
+
+## Architecture
+
+```
+.
+├── package.json              npm workspaces; the root scripts run everything
+├── shared/config.js          every number in the rules (hashed into a config version stored with each life)
+├── engine/                   the simulation: pure, deterministic, no I/O
+├── server/
+│   ├── src/                  Express API, WebSocket, accounts, SQLite, the game host
+│   │   ├── sim/              the tick loop (worker thread) and the lockstep runner
+│   │   └── sandbox/          Pyodide sandbox: harness.py, child.js, watchdog.js, pool.js
+│   ├── scripts/simulate.js   headless runs for tuning (below)
+│   └── test/                 API, game-flow, sandbox, docs and example tests
+├── web/                      React + Vite
+├── docs/                     Markdown pages shown on the website
+└── examples/                 example strategies (.py)
+```
+
+- **Engine**: plain JavaScript (ES modules) with a fixed timestep and a seeded PRNG, so the same inputs give the same world. That makes unit tests and, later, replays possible.
+- **Server**: Node.js 24+. The main thread handles HTTP, WebSocket fan-out, accounts and SQLite. The tick loop runs in a worker thread so that traffic never waits on it. Every 4th tick the worker builds a view per blob, hands the calls to a pool of sandbox processes and applies each action when its result arrives. A result that comes back too late is dropped and the blob keeps its last move. Snapshots go to every connected viewer at 10 Hz as deltas; the host also keeps the current picture, so a viewer who connects is sent the whole field once, on its own, and then follows the deltas.
+- **Database**: SQLite through Node's built-in `node:sqlite` (no native add-ons). Tables: `accounts`, `sessions`, `strategies` (immutable versions), `lives` (strategy, config version, spawn and death time, peak mass, kills, killer, final `mem`, `print()` output, last 30 s trace) and `config_versions`. Leaderboards are queries over `lives`. World state is in memory, so a server restart ends all current lives (recorded as `restart`).
+- **Web**: React + Vite, a canvas renderer that interpolates snapshots, and a CodeMirror editor. Names, handles and strategy text are always rendered as text, never HTML.
+- **Accounts**: handle + password (scrypt), a session cookie (`HttpOnly`, `SameSite=Lax`, stored hashed, 30 days), and an API token that can only upload strategies. State-changing requests and WebSocket upgrades from another origin are refused. Rate limits cover registration, login (per address and per handle), uploads, validation and spawns.
+
+### HTTP API
+
+JSON everywhere. "Session" means the browser's login cookie.
+
+| Endpoint | Auth | |
+|---|---|---|
+| `GET /api/config`, `/api/status`, `/api/docs`, `/api/examples` | none | Rules and config version; health and load; doc pages; example strategies |
+| `GET /api/leaderboard/live` | none | Living players ranked by mass |
+| `GET /api/leaderboard/history?window=24h\|all&sort=peak\|life\|kills` | none | Per strategy version |
+| `POST /api/register`, `/api/login`, `/api/logout` | none / session | Accounts (`handle` 3-20 letters, digits or `_`; password 8-128 characters) |
+| `GET /api/me` | session | Account and the state of your blob (`idle`, `queued` or `alive`, queue position, respawn cooldown) |
+| `POST /api/token/rotate` | session | New API token |
+| `POST /api/strategies/validate` | session | Upload checks plus a dry run: `{ok, name, errors[{line,col,message}], run}` |
+| `POST /api/strategies` | session or Bearer token | Upload `{"source": "..."}` or a raw `text/x-python` body. `201` new version, `200` identical file already saved, `422` rejected with `errors` |
+| `GET /api/strategies`, `/api/strategies/:id` | session | Your strategies and their source |
+| `POST /api/spawn` | session | `{strategyId}`; `202` with your state (`alive`, or `queued` if the arena is full). `404` not yours, `409` already alive or queued, `429` respawn cooldown, `503` arena starting, restarting or unable to place you right now |
+| `POST /api/terminate` | session | End your blob now, or leave the queue. `200` with your new state (`idle`), sent once the life is recorded, so the post-mortem can be read at once. `409` nothing to terminate, or the blob is still being placed; `503` arena restarting or not answering |
+| `GET /api/lives`, `/api/lives/:id` | session | Your past lives; one post-mortem |
+
+The live field is a WebSocket at `/ws`, open to everyone. It only sends: `hello` (world size), `state` (your blob, when you are logged in), `leaderboard` (1 Hz), `roster` (names and owners by player id) and `snapshot` (cells and pellet changes, 10 Hz). A new connection is first sent a full `roster` and a full `snapshot`, then only changes, so a newcomer costs the other viewers nothing. At most 30 connections per address.
+
+### Strategy sandbox
+
+Strategies are untrusted code. They run in **Pyodide** (CPython compiled to WebAssembly, from npm), so there is no system Python to install. Each strategy call is stateless: the engine owns `mem` and passes it in, so one sandbox process can serve many strategies.
+
+Pyodide is **not a security boundary on Node**: Python can reach the host through its JavaScript bridge, and products built on it have been escaped (n8n's Python Code node, CVE-2025-68668). So the sandbox is built in layers, none sufficient alone:
+
+1. *On upload*: an AST whitelist in `harness.py` (listed imports only, no underscore or dunder attributes, no `eval`, `exec`, `compile`, `open`, `getattr`, `globals`, `type` and friends) and size limits.
+2. *Per call*: a fresh namespace and restricted builtins; the allowed modules are handed out as copies, so one strategy can't change what another imports. A call over the limit is interrupted through Pyodide's interrupt buffer by a watchdog thread, and Python's garbage collector is frozen over the interpreter's own objects so its pauses are not charged to strategies.
+3. *Per process*: strategies run in a pool of separate Node processes, never the server's. Each runs with Node's permission model on (read access to its own two directories only; no file writes, child processes or native add-ons), an empty environment, string-to-code generation disabled, a heap limit, no `fetch` and an empty JavaScript global scope inside Python.
+4. *The pool*: a process that stops answering (for example, stuck in a C-level loop that no interrupt can reach) is killed, its calls are re-run one at a time to find the culprit, the culprit's blob is removed, and the process is replaced. Processes are also replaced when their memory grows.
+5. *Outside the repo*: the server listens on `127.0.0.1` unless you set `BIND_ADDRESS`, so by default nobody else on your network can upload anything. Anything exposed beyond that should run in a container: non-root, **no outbound network**, CPU and memory limits. No Dockerfile is provided, and one has not been tested.
+
+What was tried against it during development: `os.system` and friends reach the host's `spawnSync` from Pyodide-on-Node, and it is Node's permission model that stops them (the process dies and is replaced); Python-level sockets can't reach the host; `pyodide.loadPackage(url)` could reach a local listener until `fetch` was removed; Node 24 has **no network permission**, so only the container can block egress; `mountNodeFS('/')` is denied by the permission model; 105 hostile, faulty and legitimate strategies are fixtures in the tests. This is mitigation, not proof. **Only accept strategies from people you trust until the sandbox has been reviewed.** The upgrade path is native CPython workers inside containers.
+
+## Running
+
+```bash
+npm install     # installs every workspace
+npm run dev     # API + live field on :3737 (auto-restart) and the React app on :5173 (hot reload)
+npm run build   # production build of the web app (web/dist)
+npm start       # one process serving UI, API and live field on http://localhost:3737
+npm test        # 103 tests, about 55 s: the engine, sandbox, API, game flow, docs and every example
+```
+
+For development open http://localhost:5173: Vite proxies `/api` and `/ws` to the server. If you change the port, set `PORT` for `npm run dev` as well, for example `PORT=4000 npm run dev`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | `3737` | HTTP and WebSocket port |
+| `BIND_ADDRESS` | `127.0.0.1` | which address to listen on. The default accepts connections from this machine only. `0.0.0.0` accepts them from the network (needed inside a container); the server then logs a warning, because anyone who can reach it can register and upload code |
+| `DB_PATH` | `data/arena.db` | SQLite file, created on first run |
+| `HOUSE_BOTS` | `20` | the house bots: a number (`0` for an empty arena), or a list of examples with counts such as `friendly_tft:10,hunter:5`. See below. `npm start -- --bots ...` sets the same thing |
+| `SANDBOX_PROCS` | `min(4, cores - 1)` | strategy sandbox processes for the arena; each uses about 190 MB (plus one more for upload checks) |
+| `TRUST_PROXY` | off | number of reverse proxies in front of the server (`1` for the usual one), so that rate limits and the per-address WebSocket cap see real client addresses and cookies are `Secure` over HTTPS |
+| `REGISTER_LIMIT` | `30` | sign-ups per address per hour |
+
+### House bots
+
+The house bots are what makes a fresh arena busy. Choose them when you start the server, with the flag or the variable (the flag wins):
+
+```bash
+npm start -- --bots 50                          # 50 bots, cycling through every example
+npm start -- --bots friendly_tft:10,hunter:5    # exactly 10 Friendly TFT and 5 Hunters
+HOUSE_BOTS=0 npm start                          # nobody but real players
+HOUSE_BOTS=hunter npm run dev                   # one Hunter (the flag is for npm start; dev takes the variable)
+```
+
+- A **number** gives that many bots, taking the examples in the order of the Examples page and starting again after the last. At most 200, which is the capacity of the arena.
+- A **list** names examples by their file name in `examples/` (the first column of the table above). `name:count` runs that many, a bare name runs one, and a name repeated adds up. Spaces and capitals don't matter.
+- A name that isn't an example, or a malformed value, stops the start with a message that lists the examples, before anything is opened.
+- The bots count against the capacity, but they give way: when players are queued, a freed place goes to the queue first. Your own strategies can't be house bots; the bots are the files in `examples/`.
+
+### Headless runs
+
+To tune strategies or the rules without a server, a lockstep runner plays strategies against each other at 20 to 35 times real speed and prints how each one did: mass, life length, kills, who ate whom, and who gave pellets to whom.
+
+```bash
+node server/scripts/simulate.js                                      # every example, 2 copies each, 300 s
+node server/scripts/simulate.js --only hunter,forager --copies 4 --seconds 600
+node server/scripts/simulate.js --file my_strategy.py --copies 3     # add your own file
+```
+
+Checking a file offline with the same validator: `python3 server/src/sandbox/harness.py check my_strategy.py` (system Python 3; tested with 3.13).
+
+### Deploying
+
+Run it behind a reverse proxy on the same machine that terminates HTTPS and forwards WebSockets (the proxy talks to `127.0.0.1`, which is what the default bind accepts), set `TRUST_PROXY=1`, keep `data/` on a persistent disk, and run the whole thing in a container as described above. Inside a container set `BIND_ADDRESS=0.0.0.0` and publish the port only to the proxy (for example `-p 127.0.0.1:3737:3737`), not to the world. Size memory for about 190 MB per sandbox process plus the server. A single server process is the design: world state lives in memory.
+
+## Not in v1
+
+- Communication: a cheap-talk "beacon" channel, a public world signal.
+- Strategies reading each other's source; publishing strategies to other players.
+- An alliance overlay (who-fed-whom graph) and counterfactual replays.
+- More than one world (so capacity is capped per world), and a mobile UI.
+- Password reset, e-mail, an admin interface, and pruning old lives from the database.
+
+Known limits: every number above is a first guess, only lightly tuned with headless runs; one person can run several accounts; see the sandbox caveats. The 10 ms call limit is wall-clock time, so a machine with every core busy makes calls run late: the heaviest example, Patch Bandit, takes about 1 ms when the machine is idle and took 7.7 ms when it wasn't. A late call is skipped and the blob keeps its last move; only 20 in a row remove it. Run the server on a machine with spare cores, or raise `strategy.maxCallMs` in `shared/config.js`.
