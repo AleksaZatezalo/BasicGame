@@ -49,7 +49,7 @@ Things worth knowing:
 - **Opaque ids.** `owner` is a short string. It is stable for one life and different after a respawn, so a player who dies comes back as a stranger. You can't tell a house bot from a human, and you never see names, owners' handles or the leaderboard.
 - **Vision is limited.** A cell sees objects whose edge is within `{{vision.base}} + {{vision.perRadius}} × radius` of its centre, and you see the union over your cells. A new blob sees {{derived.visionAtSpawn}} units. Beyond that the arena is dark, so in a crowd you may not see what is coming.
 - **`vx` and `vy`** are units per second, measured over the last tick. They let you aim ahead of a moving target.
-- **Pellets** from the arena's food weigh {{food.pelletMass}}. A pellet that somebody ejected is heavier ({{eject.pelletMass}}), which is how you tell the two apart.
+- **Pellets** from the arena's food weigh {{food.pelletMass}}. A pellet that somebody ejected is heavier ({{eject.pelletMass}}), which is how you tell the two apart. Absorbed by someone other than its giver, that pellet is worth {{eject.giftBenefit}} (see [Gifts](/docs/rules#gifts)).
 - **Numbers** can arrive as `int` or `float`. Don't depend on the type.
 - **No protection flag.** A blob that has just spawned looks like any other cell of its size.
 
@@ -100,7 +100,7 @@ The details:
 - **No `move` means stop.** Returning `{"eject": b}` or `{}` brings the blob to a halt. To carry on while you act, return `move` as well.
 - **`None` means "no decision".** Returning `None`, or having a call skipped, leaves the previous heading in place. A key whose value is `None` is the same as leaving it out.
 - **Values must be finite numbers.** `True`, `float("nan")`, a string, or any key other than those three is a fault.
-- **`split` and `eject` fire once per call**, and only if they are off cooldown ({{split.cooldownSeconds}} s and {{eject.cooldownSeconds}} s); otherwise they are dropped, not queued. See [Rules](/docs/rules#actions) for what each one does to your mass.
+- **`split` and `eject` fire once per call**, and only if they are off cooldown ({{split.cooldownSeconds}} s for a split, {{eject.giftCooldown}} s for an eject); otherwise they are dropped, not queued. An eject you send too early is lost without a trace, so remember when your last one happened (you get an `eject` event for each one that fired). See [Rules](/docs/rules#actions) for what each one does to your mass.
 - If a call has both, the split happens first.
 
 ## Events
@@ -111,7 +111,7 @@ The details:
 |---|---|---|
 | `"eject"` | Someone ejected a pellet. | `owner` (who), `x`, `y` (where from), `angle` |
 | `"split"` | Someone split. | `owner`, `x`, `y`, `angle` |
-| `"absorbed"` | A pellet that somebody ejected was absorbed by somebody else. | `owner` (who ejected it), `by` (who absorbed it), `x`, `y`, `mass` |
+| `"absorbed"` | A pellet that somebody ejected was absorbed by somebody else: a gift was received. | `owner` (who ejected it), `by` (who absorbed it), `x`, `y`, `mass` (what the absorber gained, {{eject.giftBenefit}}) |
 | `"eaten"` | A cell was eaten. | `owner` (the victim), `by` (the eater), `x`, `y` |
 
 You always receive the events that involve you, as `owner` or as `by`. Others reach you only if they happened inside the vision of one of your cells. At most {{record.maxEvents}} are kept between your calls, dropping the oldest first. A player's own absorbed pellet doesn't generate an event.

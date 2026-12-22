@@ -187,8 +187,10 @@ test("eject pays 12 and the pellet carries 10", () => {
   assert.equal(pellet.owner, p.id);
 });
 
+// giftCooldown (5 s) is now the binding wait between ejects. These are the original assertions about
+// the 0.2 s floor, which still holds on its own when giftCooldown is switched off.
 test("eject has a cooldown and needs 40 mass", () => {
-  const w = new World(quiet(), { seed: 1 });
+  const w = new World(quiet({ eject: { giftCooldown: 0 } }), { seed: 1 });
   const p = w.addPlayer({ name: "A", x: 1500, y: 1500, mass: 100 });
   w.applyAction(p.id, { eject: 0 });
   run(w, 1);
@@ -227,14 +229,120 @@ test("whoever touches an ejected pellet absorbs it, and both sides see an absorb
   const b = w.addPlayer({ name: "B", x: 1100, y: 1000, mass: 100 });
   w.applyAction(a.id, { eject: 0 });
   run(w, 12);
-  near(w.mass(b), 110, 0.1);
+  near(w.mass(b), 124, 0.1); // a different player gains giftBenefit (24), not the pellet's own 10
   near(w.mass(a), 88, 0.1);
   const seen = w.buildView(b.id).events.filter((e) => e.type === "absorbed");
   assert.equal(seen.length, 1);
   assert.equal(seen[0].owner, w.publicId(a.id));
   assert.equal(seen[0].by, w.publicId(b.id));
-  assert.equal(seen[0].mass, 10);
+  assert.equal(seen[0].mass, 24, "the event reports what the absorber gained");
   assert.equal(w.buildView(a.id).events.filter((e) => e.type === "absorbed").length, 1);
+});
+
+// ---- gifts: a prisoner's dilemma, and no way to farm yourself -------------------------------------
+
+// Two blobs 100 apart, no food and no upkeep, so only the pellets move any mass. Each one that gives
+// ejects straight at the other. Returns the change in mass of [A, B].
+function exchange(aGives, bGives, over = {}) {
+  const w = new World(quiet({ upkeep: { coefficient: 0 }, ...over }), { seed: 1 });
+  const a = w.addPlayer({ name: "A", x: 1000, y: 1000, mass: 100 });
+  const b = w.addPlayer({ name: "B", x: 1100, y: 1000, mass: 100 });
+  if (aGives) w.applyAction(a.id, { eject: 0 });
+  if (bGives) w.applyAction(b.id, { eject: Math.PI });
+  run(w, 60);
+  return [w.mass(a) - 100, w.mass(b) - 100];
+}
+
+test("giving is a prisoner's dilemma: temptation 24 > reward 12 > punishment 0 > sucker -12, and 2R > T + S", () => {
+  const [bothA, bothB] = exchange(true, true);
+  const [suckerA, temptedB] = exchange(true, false);
+  const [temptedA, suckerB] = exchange(false, true);
+  const [neitherA, neitherB] = exchange(false, false);
+  const T = temptedB;
+  const R = bothA;
+  const P = neitherA;
+  const S = suckerA;
+  near(T, 24, 0.001, "T");
+  near(R, 12, 0.001, "R");
+  near(P, 0, 0.001, "P");
+  near(S, -12, 0.001, "S");
+  assert.ok(T > R && R > P && P > S, `T ${T} > R ${R} > P ${P} > S ${S}`);
+  assert.ok(2 * R > T + S, "mutual giving beats taking turns at being exploited");
+  near(bothB, R, 0.001);
+  near(neitherB, P, 0.001);
+  near(temptedA, T, 0.001);
+  near(suckerB, S, 0.001);
+});
+
+test("the payoffs follow giftCost and giftBenefit in the config", () => {
+  const [sucker, tempted] = exchange(true, false, { eject: { giftCost: 20, giftBenefit: 31 } });
+  near(sucker, -20, 0.001);
+  near(tempted, 31, 0.001);
+});
+
+test("self-feeding never gains mass: re-absorbing your own pellet returns less than it cost", () => {
+  const w = new World(quiet({ upkeep: { coefficient: 0 } }), { seed: 1 });
+  const p = w.addPlayer({ name: "A", x: 1500, y: 1500, mass: 100 });
+  w.applyAction(p.id, { eject: 0 });
+  run(w, 30);
+  const pellet = [...w.patches.flatMap((patch) => [...patch.pellets.values()])].find((q) => q.owner === p.id);
+  assert.ok(pellet, "the pellet is on the ground");
+  assert.equal(pellet.mass, CONFIG.eject.pelletMass);
+  p.cells[0].x = pellet.x;
+  p.cells[0].y = pellet.y;
+  w.drainLifecycle();
+  run(w, 1);
+  near(w.mass(p), 100 - CONFIG.eject.giftCost + CONFIG.eject.pelletMass, 1e-9, "gets back 10, not 24");
+  assert.ok(w.mass(p) < 100);
+  assert.equal(w.buildView(p.id).events.filter((e) => e.type === "absorbed").length, 0, "no event for your own pellet");
+});
+
+test("self-feeding between your own cells is still self-feeding", () => {
+  const w = new World(quiet({ upkeep: { coefficient: 0 } }), { seed: 1 });
+  const p = w.addPlayer({ name: "A", x: 1500, y: 1500, mass: 110 });
+  w.applyAction(p.id, { split: 0 });
+  run(w, 1);
+  assert.equal(p.cells.length, 2);
+  const before = w.mass(p);
+  w.applyAction(p.id, { eject: 0 }); // both cells are over the minimum, so both eject
+  run(w, 30);
+  const own = () => [...w.patches.flatMap((patch) => [...patch.pellets.values()])].filter((q) => q.owner === p.id);
+  while (own().length > 0) {
+    const q = own()[0];
+    p.cells[0].x = q.x;
+    p.cells[0].y = q.y;
+    run(w, 1); // whichever of the player's own cells covers it absorbs it
+  }
+  assert.ok(w.mass(p) < before, `${w.mass(p)} should be below ${before}`);
+  near(w.mass(p), before - 2 * (CONFIG.eject.giftCost - CONFIG.eject.pelletMass), 1e-6, "two pellets, each 2 short of its cost");
+});
+
+test("a player can eject again only once giftCooldown has passed", () => {
+  const w = new World(quiet(), { seed: 1 });
+  const p = w.addPlayer({ name: "A", x: 1500, y: 1500, mass: 100 });
+  const ejected = () => [...w.patches.flatMap((patch) => [...patch.pellets.values()])].filter((q) => q.owner === p.id).length;
+  w.applyAction(p.id, { eject: 0 });
+  run(w, 1);
+  assert.equal(ejected(), 1);
+  const ticks = CONFIG.eject.giftCooldown * CONFIG.tickRate;
+  run(w, ticks - 2); // the eject happened on tick 0; this is tick 99
+  w.applyAction(p.id, { eject: 0 });
+  run(w, 1);
+  assert.equal(ejected(), 1, "still inside the 5 s");
+  w.applyAction(p.id, { eject: 0 });
+  run(w, 1);
+  assert.equal(ejected(), 2, "5 s after the first one it fires");
+});
+
+test("the cooldown is per player: one player's eject does not delay another's", () => {
+  const w = new World(quiet(), { seed: 1 });
+  const a = w.addPlayer({ name: "A", x: 1000, y: 1000, mass: 100 });
+  const b = w.addPlayer({ name: "B", x: 2000, y: 2000, mass: 100 });
+  w.applyAction(a.id, { eject: 0 });
+  run(w, 3);
+  w.applyAction(b.id, { eject: 0 });
+  run(w, 1);
+  near(w.mass(b), 88, 0.05);
 });
 
 test("a cell absorbs food inside its radius", () => {

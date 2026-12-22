@@ -44,13 +44,13 @@ The numbers are the defaults in `shared/config.js`. The website's **Docs → Rul
 **Actions** (returned by the strategy, all optional; angles in radians, 0 = +x, y grows downward)
 - `move` steers every cell toward an angle. Omit it to stop.
 - `split` (halve and shoot): every cell with mass ≥ 60 halves itself and shoots the new half toward an angle (4× speed, decaying over 0.5 s; 1 s cooldown). The shot half is an ordinary cell, so it still needs the 1.2× rule to eat: splitting buys reach, not strength.
-- `eject` (feed): every cell with mass ≥ 40 spits a pellet toward an angle (300 units/s, at rest within 1 s, about 150 units away; 0.2 s cooldown). It pays 12 mass and the pellet carries 10. Whoever touches the pellet absorbs it, which is how you feed another blob, or bait one.
+- `eject` (feed): every cell with mass ≥ 40 spits a pellet toward an angle (300 units/s, at rest within 1 s, about 150 units away; one eject per player every 5 s). It pays 12 mass (`giftCost`). Whoever touches the pellet absorbs it, which is how you feed another blob, or bait one: a *different* player gains 24 (`giftBenefit`), while its own giver gets back only 10, so feeding yourself never pays.
 
 **Food**
 - The arena is a 10 × 10 grid of patches. Each patch regrows 1-mass pellets according to its own stock (capacity 30): an emptied patch regrows slowly, a half-full one fastest, and a small seed rate stops any patch dying for good. Stripping a patch hurts everyone who feeds there.
 
 **Upkeep**
-- Each player loses `0.00005 · M^1.5` mass per second, where `M` is their total mass across all cells. It grows faster than mass and is charged per player, so splitting yourself doesn't help, but two players holding 500 each pay about 29% less than one holding 1000. Mass held by a partner therefore saves upkeep; the ejection loss is the entry fee, and the partner can keep the mass or get eaten. Upkeep also caps blob size in a world that never ends.
+- Each player loses `0.00005 · M^1.5` mass per second, where `M` is their total mass across all cells. It grows faster than mass and is charged per player, so splitting yourself doesn't help, but two players holding 500 each pay about 29% less than one holding 1000. Mass held by a partner therefore saves upkeep; a gift is how it gets there, and the partner can keep the mass or get eaten. Upkeep also caps blob size in a world that never ends.
 
 **Life cycle**
 - Spawn at a random spot (the best of 12 candidates for free space) with 100 mass and 3 s protection (can't eat or be eaten by blobs).
@@ -104,8 +104,10 @@ import math
 NAME = "Bayes Trader"
 
 COST = 12       # mass paid per gift (the eject cost)
+GIFT = 24       # what a gift is worth to a different player who absorbs it
 BENEFIT = 36    # what a repaid gift is worth to us (our own assumption)
 WINDOW = 20     # seconds we wait for a repayment
+COOLDOWN = 5    # the engine lets us eject once per this many seconds
 
 
 def tick(view, mem, rng):
@@ -143,9 +145,10 @@ def tick(view, mem, rng):
             return {"move": toward(b) + math.pi}
 
     # feed the most trusted neighbour while expected value is positive
+    after = 1.2 * (me.mass - COST)   # a gift must not leave the receiver able to eat us
     partners = [b for b in view.blobs
-                if b.mass < me.mass * 1.2 and b.owner not in waiting and p(b.owner) * BENEFIT > COST]
-    if partners and me.mass > 200 and view.t - mem.get("last_gift", -1e9) > 2:
+                if b.mass + GIFT < after and b.owner not in waiting and p(b.owner) * BENEFIT > COST]
+    if partners and me.mass > 200 and view.t - mem.get("last_gift", -1e9) > COOLDOWN:
         best = max(partners, key=lambda b: p(b.owner))
         mem["last_gift"] = view.t
         return {"move": toward(best), "eject": toward(best)}
@@ -191,8 +194,8 @@ Several rules exist for game-theory reasons, so don't simplify them away.
 
 | Rule | Why it's there |
 |---|---|
-| Superlinear upkeep, charged per player | The source of cooperative surplus: you can only cut upkeep by holding mass in someone else's blob. It also caps blob size. |
-| Ejecting loses about 17% | The entry fee for cooperation: only durable partnerships pay, so reciprocity and trust matter. |
+| Superlinear upkeep, charged per player | A second return on a gift: you cut upkeep by holding mass in someone else's blob. It also caps blob size, which stops gift income from growing for ever. |
+| A gift costs 12 and is worth 24 to someone else; one eject per 5 s | Giving is a prisoner's dilemma: temptation 24 > reward 12 > punishment 0 > sucker −12, and 2R > T + S. Mutual giving beats mutual refusal, and taking beats giving, so reciprocity and trust matter. Feeding yourself returns only 10 of the 12, so there is no way around it, and the cooldown stops a pair from minting mass without limit. |
 | Opaque per-life ids, no names visible to strategies | Reputation is earned by behaviour and reset by death (a fresh identity costs you your mass). No chat or team tags, so alliances stay implicit. |
 | Strategy locked for the life, leaderboard hidden from blobs | Commitment: blobs act strictly by their rules. Humans adapt only between lives, which is the outer best-response loop. |
 | Raw events, `mem` and a seeded `rng` | Any learning rule can be written (Bayesian updating, bandits, regret matching) without the engine labelling anyone friend or foe. |
@@ -203,11 +206,11 @@ Several rules exist for game-theory reasons, so don't simplify them away.
 
 ### What the examples do together (early observations)
 
-From a few headless runs of `server/scripts/simulate.js`: every example with 3 copies each (30 blobs), 10 simulated minutes, seeds 1 to 3, unless a bullet says otherwise. These are observations, not tuning:
+From a few headless runs of `server/scripts/simulate.js`: every example with 3 copies each (30 blobs), 10 simulated minutes, seeds 1 to 3, unless a bullet says otherwise. These are observations, not tuning, and they were re-measured after gifts became a prisoner's dilemma (a gift costs 12 and is worth 24 to the receiver); earlier versions of this section described the old rule, where a gift lost 17% of its mass:
 
-- Predation works as designed: the Wanderer control lasts 29 to 43 s on average and was eaten 37 to 49 times in 10 minutes. The kills are spread out: Hunter, Resident and Hunting Friendly Tit For Tat took about half of them between them, and every other strategy ate at least one. Every strategy that looks at its surroundings out-grows it (mean mass 146 to 257 for the Wanderer, 311 to 853 for the rest).
-- **Cooperation happens, but doesn't clearly pay.** In the full mix only Bayes Trader, Kingmaker, Tit For Tat and Hunting Friendly Tit For Tat give anything. Tit For Tat gives only after it is given something, and the friendly opener is what feeds it: it repaid 20 to 420 mass to it. Bayes Traders gave 290 to 1,210 mass a run, a fifth to a half of it to other Bayes Traders, because strangers rarely repay and the learned prior falls. Hunting Friendly Tit For Tat is the nice opener. In three runs of 15 blobs (5 each of it, Bayes Trader and Forager) for 600 simulated seconds it and Bayes Trader traded 410 to 970 mass each way, and neither finished heavier than the Forager (its mean mass was 440 to 620 against 661 to 753). Against 8 Free Riders, 8 copies put 230 to 450 mass into Free Riders' hands in 600 s (some of it stray pellets that missed their target and were picked up later), against 2,360 to 6,020 among themselves, and the Free Riders finished heavier in all three runs (mean mass 632 to 714 against 448 to 544). In runs of 12 copies every death (10, 12 and 13 in 600 s) was one copy eating another: a copy hunts a trading partner as soon as it is 20% heavier. Gifting costs 17% and the upkeep saving is modest, so it doesn't clearly pay yet. Whether to strengthen the incentive is a design decision, not a bug.
-- The commons effect is small in this crowd: a Resident that never rests the patch finished 6 to 47 mass lighter than one that does (mean mass 619 to 681 against 658 to 687, with three extra copies of the never-resting variant, same three seeds).
+- Predation works as designed: the Wanderer control lasts 27 to 41 s on average and was eaten 30 to 53 times in 10 minutes. The kills are spread out: Hunter, Resident and Hunting Friendly Tit For Tat took about half of them between them (28 of 61, 15 of 33 and 28 of 55 kills), and in two of the three runs every other strategy ate at least one (Patch Bandit ate none in the second). Every strategy that looks at its surroundings out-grows it (mean mass 142 to 185 for the Wanderer, 469 to 821 for the rest).
+- **Cooperation happens, and no longer costs the pair anything, but nobody is reliably ahead.** In the full mix only Bayes Trader, Kingmaker, Tit For Tat and Hunting Friendly Tit For Tat give anything (6 to 138 gifts a run each). Tit For Tat gives only after it is given something, so it is fed by the friendly openers: it and Bayes Trader traded 600 to 816 mass each way in two runs (25 to 34 gifts), and it and Hunting Friendly Tit For Tat 1,056 each way in the third. Tit For Tat finished heaviest of the ten in two runs (mean mass 821 and 799) and eighth in the other (646); the Free Rider finished seventh, third and second (689, 734 and 793). In three runs of 15 blobs (5 each of Hunting Friendly Tit For Tat, Bayes Trader and Forager) the first two traded 192 to 936 mass each way. Hunting Friendly Tit For Tat finished heaviest in two of them (749 and 751 against the Forager's 704 and 708) and behind the Forager in the third (653 against 731), and Bayes Trader finished lightest in all three (510 to 628). Against 8 Free Riders, 8 copies put 504 to 600 mass into Free Riders' hands in 600 s (some of it stray pellets that missed their target and were picked up later), against 3,456 to 4,320 among themselves, and the Free Riders still finished heavier in all three runs (mean mass 716 to 759 against 579 to 684). In runs of 12 copies every death (14, 11 and 12 in 600 s) was one copy eating another: a copy hunts any copy that is 20% lighter, however many gifts they traded. Three runs of each mix are anecdote, not a result.
+- The commons effect is small in this crowd: a Resident that never rests finished between 2 mass heavier and 98 lighter than one that does (mean mass 611 to 692 against 595 to 640, with three extra copies of the never-resting variant, same three seeds).
 
 ## Architecture
 

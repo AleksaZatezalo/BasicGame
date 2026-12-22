@@ -41,13 +41,19 @@ export const CONFIG = deepFreeze({
     mergeDrift: 0.5, // after the timer, cells drift together at this fraction of their speed
   },
 
+  // An ejected pellet is a gift. Its giver pays giftCost. A DIFFERENT player who absorbs it gains
+  // giftBenefit; the giver re-absorbing it gets back only pelletMass. With 24 / 12 / 0 / -12 for
+  // temptation, reward, punishment and sucker, giving is a prisoner's dilemma: T > R > P > S and
+  // 2R > T + S. Self-feeding always loses (pelletMass < giftCost), so a lone blob can't farm itself.
   eject: {
     minMass: 40,
-    cost: 12, // mass the cell pays
-    pelletMass: 10, // mass the pellet carries (the rest is lost)
+    giftCost: 12, // c: mass the giver pays for each pellet it ejects
+    pelletMass: 10, // what the pellet is worth to its own giver: absorbing it again returns only this
+    giftBenefit: 24, // b: what a different player gains by absorbing the pellet
+    giftCooldown: 5, // seconds between one player's ejects, so a pair can't mint mass without limit
     speed: 300,
     travelSeconds: 1,
-    cooldownSeconds: 0.2,
+    cooldownSeconds: 0.2, // the shortest wait between ejects, whatever giftCooldown says
   },
 
   food: {

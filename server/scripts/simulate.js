@@ -114,7 +114,7 @@ const matrix = (title, table) => {
   for (const g of givers) console.log(pad(g, 16) + slugs.map((s) => rpad(Math.round(table[g][s] ?? 0), 10)).join(""));
 };
 if (slugs.length <= 14) {
-  matrix("pellet mass given (row ejected, column absorbed)", ledger.gifts);
+  matrix("gift mass delivered (row ejected, column absorbed; each gift to a different player counts its full benefit)", ledger.gifts);
   matrix("cells eaten (row ate, column was eaten; includes non-final cells)", ledger.eats);
 }
 console.log(`\nejects: ${JSON.stringify(ledger.ejects)}\nsplits: ${JSON.stringify(ledger.splits)}`);

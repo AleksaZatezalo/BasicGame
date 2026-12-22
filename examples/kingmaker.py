@@ -8,21 +8,23 @@ import math
 
 NAME = "Kingmaker"
 
-MAX_SHORT = 60   # only help if this much mass (about six gifts) would make the runner-up safe
+MAX_SHORT = 60   # only help if this much mass (about three gifts) would make the runner-up safe
 REACH = 90       # eject when the runner-up's edge is this close: a pellet flies about 150 units
 PAUSE = 20.0     # after a gift is intercepted, leave the matter alone this long
 MIN_MASS = 150   # never give below this
 COST = 12        # what a gift costs us
-GIFT = 10        # what a gift adds to the receiver
+GIFT = 24        # what a gift adds to the receiver (a different player who absorbs it gains this)
+COOLDOWN = 5.0   # the engine lets a player eject once per this many seconds, and drops an earlier one
 EAT = 1.2
 DANGER = 130
 SPEED = 1200
 
 # Balance of power. A cell that eats the runner-up takes all its mass and becomes the hegemon,
 # which can then eat everyone. The 1.2x rule is a threshold, so a few gifts can lift the
-# runner-up out of the leader's reach: the pellets cost us 12 each and benefit everybody but
-# the leader. That is also why this is a collective-action problem: the benefit is shared, the
-# cost is private, and every other bystander would rather someone else paid it.
+# runner-up out of the leader's reach: the pellets cost us 12 each, are worth 24 to whoever
+# absorbs them, and benefit everybody but the leader. That is also why this is a
+# collective-action problem: the benefit is shared, the cost is private, and every other
+# bystander would rather someone else paid it.
 #
 # The view only shows what is nearby, so "leader" and "runner-up" mean the two heaviest cells
 # in sight. A gift is a pellet that anyone can absorb, so we stand off from the leader and
@@ -57,7 +59,7 @@ def tick(view, mem, rng):
             edge = gap(me, runner) - 2 * math.sqrt(me.mass)
             flight = 1 - math.sqrt(max(0.0, 1 - edge / 150))
             angle = math.atan2(runner.y + runner.vy * flight - me.y, runner.x + runner.vx * flight - me.x)
-            if edge <= REACH and view.t - mem.get("shot", -9.0) > 1.5:
+            if edge <= REACH and view.t - mem.get("shot", -99.0) > COOLDOWN:
                 mem["shot"] = view.t
                 return {"move": angle, "eject": angle}
             return {"move": angle}

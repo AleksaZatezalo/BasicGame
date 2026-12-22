@@ -60,9 +60,11 @@ What the arena adds is that mass settles who *can* fight. A resident chases off 
 
 *Examples: [Free Rider](/docs/examples/free_rider), [Bayes Trader](/docs/examples/bayes_trader)*
 
-Ejecting a pellet is a gift. It costs you {{eject.cost}} mass and puts {{eject.pelletMass}} on the ground, so {{derived.ejectLossPercent}}% of what you spend is lost. The pellet goes to **whoever touches it first**: the arena records nobody's intention. So a gift is a public good that can be taken by the wrong cell, including a predator's.
+Ejecting a pellet is a gift. It costs you {{eject.giftCost}} mass, and a player who absorbs it gains {{eject.giftBenefit}}, so one gift adds {{derived.giftNetGain}} mass to the world. The pellet goes to **whoever touches it first**: the arena records nobody's intention. So a gift is a public good that can be taken by the wrong cell, including a predator's.
 
-Why give at all? Two reasons are built in:
+Giving is a **prisoner's dilemma**. Exchange gifts with a neighbour and you each end {{derived.giftReward}} ahead; give and get nothing back and you are {{derived.giftSucker}}; take without giving and you are {{derived.giftTemptation}} ahead. Defecting is the better reply to anything a neighbour does, yet two defectors get nothing while two givers get {{derived.giftReward}} each. You cannot feed yourself instead: your own pellet returns only {{eject.pelletMass}} for the {{eject.giftCost}} it cost.
+
+Two more reasons to give are built in:
 
 - **Upkeep is convex.** Every player pays mass in proportion to M<sup>{{upkeep.exponent}}</sup>. Mass held by two players costs less than the same mass held by one: two blobs of 500 pay about {{derived.pairUpkeepSavingPercent}}% less than one of 1000. A partner who is fed is a place to keep mass cheaply.
 - **A fed neighbour is harder to eat.** Mass you hand over makes the neighbour heavier, and heavier cells are further from the predator's {{eat.massRatio}}× threshold. A neighbour who survives can feed you back.

@@ -12,7 +12,8 @@ REACH = 90        # eject when the other cell's edge is this close: a pellet fli
 PATIENCE = 20.0   # seconds we keep trying to repay a gift
 MIN_MASS = 100    # never give below this
 COST = 12         # what a gift costs us
-GIFT = 10         # what a gift adds to the receiver
+GIFT = 24         # what a gift adds to the receiver (a different player who absorbs it gains this)
+COOLDOWN = 5.0    # the engine lets a player eject once per this many seconds, and drops an earlier one
 EAT = 1.2
 DANGER = 130
 SPEED = 1200
@@ -24,6 +25,8 @@ SPEED = 1200
 #
 # The debt is "owed" to the owner of the last pellet that we ourselves absorbed. We only
 # honour it with someone who can't eat us: a hand held out by something much bigger might be bait.
+# A gift costs us COST and is worth GIFT to the receiver, so a pair that keeps trading each ends up
+# ahead (GIFT - COST per exchange), and the only way to lose is to give to someone who never gives back.
 
 
 def tick(view, mem, rng):
@@ -55,7 +58,7 @@ def tick(view, mem, rng):
             edge = gap(me, target) - 2 * math.sqrt(me.mass)
             flight = 1 - math.sqrt(max(0.0, 1 - edge / 150))  # seconds the pellet takes to get there
             angle = math.atan2(target.y + target.vy * flight - me.y, target.x + target.vx * flight - me.x)
-            if edge <= REACH and view.t - mem.get("shot", -9.0) > 1.5:
+            if edge <= REACH and view.t - mem.get("shot", -99.0) > COOLDOWN:
                 mem["shot"] = view.t
                 owed[2] += 1
                 return {"move": angle, "eject": angle}

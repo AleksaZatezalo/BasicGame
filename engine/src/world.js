@@ -237,6 +237,7 @@ export class World {
       spawnTick: this.tick,
       protectedUntil: this.tick + this.ticks(cfg.spawn.protectionSeconds),
       kills: 0,
+      foodMass: 0, // mass absorbed from ordinary food (not gifts, not kills): the foraging income
       peakMass: 0,
       lastMass: 0,
       splitReady: 0,
@@ -369,7 +370,7 @@ export class World {
     let did = false;
     for (const cell of p.cells) {
       if (cell.mass < cfg.minMass) continue;
-      cell.mass -= cfg.cost;
+      cell.mass -= cfg.giftCost;
       const r = this.radius(cell.mass) + 4;
       this._addPellet(
         cell.x + cos * r,
@@ -383,7 +384,7 @@ export class World {
       did = true;
     }
     if (did) {
-      p.ejectReady = this.tick + this.ticks(cfg.cooldownSeconds);
+      p.ejectReady = this.tick + this.ticks(Math.max(cfg.cooldownSeconds, cfg.giftCooldown));
       this._emit({ type: "eject", owner: p.id, x: origin.x, y: origin.y, angle });
     }
   }
@@ -581,9 +582,15 @@ export class World {
       this._forPelletsNear(a.x, a.y, this.radius(a.mass), (p) => absorbed.push(p));
       for (const p of absorbed) {
         if (p.dead) continue;
-        a.mass += p.mass;
-        if (p.owner !== 0 && p.owner !== pa.id) {
-          this._emit({ type: "absorbed", owner: p.owner, by: pa.id, x: p.x, y: p.y, mass: p.mass });
+        if (p.owner === 0) {
+          a.mass += p.mass;
+          pa.foodMass += p.mass;
+        } else if (p.owner === pa.id) {
+          a.mass += p.mass; // its own giver gets back only what the pellet carries, less than the gift cost
+        } else {
+          const gain = this.cfg.eject.giftBenefit; // a gift received: worth more to the receiver than it cost the giver
+          a.mass += gain;
+          this._emit({ type: "absorbed", owner: p.owner, by: pa.id, x: p.x, y: p.y, mass: gain });
         }
         this._removePellet(p);
       }

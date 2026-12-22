@@ -67,15 +67,37 @@ A strategy may return any of three actions each call (see [the action dict](/doc
 |---|---|
 | `move` | Sets the heading of every cell. Omit it and the blob stops. |
 | `split` | Every cell of at least {{split.minMass}} mass halves itself, up to {{cell.maxCells}} cells in total. Each new half starts one radius away in the chosen direction and is launched at {{split.burstSpeedMultiplier}}× its normal speed, decaying evenly to zero over {{split.burstSeconds}} s. That adds {{split.burstSpeedMultiplier}} × {{split.burstSeconds}} ÷ 2 seconds' worth of normal travel. Cooldown: {{split.cooldownSeconds}} s. |
-| `eject` | Every cell of at least {{eject.minMass}} mass pays {{eject.cost}} mass and spits a pellet carrying {{eject.pelletMass}}, so {{derived.ejectLossPercent}}% of the mass is lost. The pellet leaves at {{eject.speed}} units per second, slows to rest within {{eject.travelSeconds}} s and so travels about {{derived.ejectRange}} units. Cooldown: {{eject.cooldownSeconds}} s. |
+| `eject` | Every cell of at least {{eject.minMass}} mass pays {{eject.giftCost}} mass and spits a pellet. The pellet leaves at {{eject.speed}} units per second, slows to rest within {{eject.travelSeconds}} s and so travels about {{derived.ejectRange}} units. Whoever absorbs it gains mass: a *different* player gains {{eject.giftBenefit}}, the giver taking it back only {{eject.pelletMass}} (see [Gifts](#gifts)). Cooldown: {{eject.giftCooldown}} s per player. |
 
 Remarks:
 
-- An action that arrives during its cooldown is dropped, not queued.
+- An action that arrives during its cooldown is dropped, not queued. After an `eject` the next one is possible {{eject.giftCooldown}} s later (never sooner than {{eject.cooldownSeconds}} s, whatever that setting says).
 - `split` and `eject` apply to **all** qualifying cells at once. If a call has both, the split happens first.
 - A split buys reach, not strength. The new half is an ordinary cell of half the mass: it must still be {{eat.massRatio}}× heavier than its prey, and both halves are now easier to eat.
 - **Recombining.** After a split, the two cells cannot merge for {{split.recombineSeconds}} s. Until then, overlapping cells of yours push each other apart, the lighter one moving more. After the timer, your lighter cells drift toward your heaviest ready cell at {{split.mergeDrift}} of their own speed (on top of the heading you give them), and two ready cells merge when they touch. The merged cell has their combined mass.
 - **Pellets** are absorbed by **any** cell whose radius covers them: yours, a neighbour's, a predator's, even in flight. Nothing records who a pellet was meant for. An ejected pellet starts just outside the cell and never decays; it stays on the ground until somebody absorbs it. To feed another blob you must be within roughly {{derived.ejectRange}} units plus its radius, and aim at where it will be.
+- The cooldown belongs to the player, and an `eject` fires from every qualifying cell at once, so a blob with several cells throws several pellets (and pays for each) per cooldown.
+
+## Gifts
+
+An ejected pellet is a gift, and what it is worth depends on who absorbs it:
+
+| Who absorbs the pellet | Mass gained |
+|---|---|
+| a different player | **{{eject.giftBenefit}}** (`giftBenefit`) |
+| the player who ejected it, with any of its cells | **{{eject.pelletMass}}**, so it never gets back what it paid |
+| nobody yet | nothing: it lies on the ground |
+
+The giver always pays {{eject.giftCost}} (`giftCost`) when it ejects. So a gift is a prisoner's dilemma. For one player, per exchange with a neighbour who either gives or doesn't:
+
+| | neighbour gives | neighbour doesn't |
+|---|---|---|
+| **you give** | **R = {{derived.giftReward}}** (+{{eject.giftBenefit}} received, −{{eject.giftCost}} paid) | **S = {{derived.giftSucker}}** (paid, got nothing) |
+| **you don't** | **T = {{derived.giftTemptation}}** (received for free) | **P = 0** |
+
+Temptation > reward > punishment > sucker ({{derived.giftTemptation}} > {{derived.giftReward}} > 0 > {{derived.giftSucker}}), and two rewards beat a temptation plus a sucker, so taking turns at being exploited is worse than mutual giving. Feeding yourself is never a way out: it returns {{eject.pelletMass}} for the {{eject.giftCost}} it cost ({{derived.selfFeedLoss}} lost), and one gift to somebody else creates {{derived.giftNetGain}} mass that was not there before.
+
+Mass created this way is limited by the cooldown: one player can eject once per {{eject.giftCooldown}} s, so a pair that trades as fast as it can gains at most {{derived.giftReward}} mass each per {{eject.giftCooldown}} s. The upkeep below is what stops the sum from growing for ever.
 
 ## Food
 
@@ -97,7 +119,7 @@ Every player loses `{{upkeep.coefficient}} · M^{{upkeep.exponent}}` mass per se
 
 - It grows faster than mass (doubling M multiplies the upkeep by 2^{{upkeep.exponent}}), so every blob has a size beyond which it can't feed itself. That cap is what keeps a world that never ends from filling up with giants.
 - It is charged **per player**. Splitting yourself into cells changes nothing: the total is the same.
-- Because it is convex, mass held by *two* players costs less than the same mass held by one: two players holding 500 each pay about {{derived.pairUpkeepSavingPercent}}% less than one holding 1000. Mass held by a partner saves upkeep, and the {{derived.ejectLossPercent}}% ejection loss is the entry fee for putting it there. See [Concepts](/docs/concepts#public-goods-and-free-riding).
+- Because it is convex, mass held by *two* players costs less than the same mass held by one: two players holding 500 each pay about {{derived.pairUpkeepSavingPercent}}% less than one holding 1000. Mass held by a partner saves upkeep, and a gift is how it gets there. See [Concepts](/docs/concepts#public-goods-and-free-riding).
 
 ## Life cycle
 
@@ -115,7 +137,7 @@ A strategy sees only what is inside its vision: never the leaderboard, never nam
 - **Cells, not players.** A player with several cells shows up several times under the same `owner`.
 - **Nearest first.** Cells and pellets are sorted by distance from your blob's centre and cut off at {{vision.maxBlobs}} cells and {{vision.maxFood}} pellets. In a crowd, the far end of your vision is simply missing.
 - **No protection flag.** A freshly spawned blob looks like any other cell of its size.
-- **Events.** An `eject`, `split`, `absorbed` or `eaten` that involves you is always delivered. Anything else is delivered only if it happened within the vision range of one of your cells. Each event is delivered once, and at most {{record.maxEvents}} are kept between your calls (the oldest are dropped first).
+- **Events.** An `eject`, `split`, `absorbed` or `eaten` that involves you is always delivered. For `absorbed`, `mass` is what the absorber gained. Anything else is delivered only if it happened within the vision range of one of your cells. Each event is delivered once, and at most {{record.maxEvents}} are kept between your calls (the oldest are dropped first).
 
 ## Leaderboards
 

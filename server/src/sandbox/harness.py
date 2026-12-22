@@ -604,8 +604,8 @@ def scenarios():
                 events=[
                     {"type": "eject", "owner": "c0ffee2", "x": 1450.0, "y": 1620.0, "angle": 1.2},
                     {"type": "split", "owner": "c0ffee3", "x": 1300.0, "y": 1400.0, "angle": 3.0},
-                    {"type": "absorbed", "owner": me_id, "by": "c0ffee2", "x": 1450.0, "y": 1620.0, "mass": 10},
-                    {"type": "absorbed", "owner": "c0ffee2", "by": me_id, "x": 1500.0, "y": 1500.0, "mass": 10},
+                    {"type": "absorbed", "owner": me_id, "by": "c0ffee2", "x": 1450.0, "y": 1620.0, "mass": 24},
+                    {"type": "absorbed", "owner": "c0ffee2", "by": me_id, "x": 1500.0, "y": 1500.0, "mass": 24},
                     {"type": "eaten", "owner": "c0ffee9", "by": "c0ffee3", "x": 1290.0, "y": 1410.0},
                 ],
             ),

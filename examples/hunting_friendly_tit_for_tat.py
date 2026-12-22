@@ -9,6 +9,7 @@ import math
 NAME = "Hunting Friendly Tit For Tat"
 
 EAT = 1.2         # a cell eats any cell that is at least this much lighter
+PEER = 1 / EAT    # a player is prey when its cell weighs at most PEER times our strongest cell; anything heavier is a peer
 REACH = 90        # eject when the other cell's edge is this close: a pellet flies about 150 units
 NEAR = 250        # make an opening gift only to a stranger this close: chasing one that walks away wastes time
 OPEN_EVERY = 8.0  # seconds between opening gifts, so that a crowd of strangers can't drain us
@@ -17,20 +18,23 @@ MAX_OWED = 2      # we never owe more than this many gifts to one player
 MAX_SHOTS = 2     # pellets thrown at one player for one gift before we let it go
 MIN_MASS = 100    # never give below this
 COST = 12         # what a gift costs us
-GIFT = 10         # what a gift adds to the receiver
+GIFT = 24         # what a gift adds to the receiver (a different player who absorbs it gains this)
+COOLDOWN = 5.0    # the engine lets a player eject once per this many seconds, and drops an earlier one
 DANGER = 130      # flee when a threat's edge is this close to our centre
 SPEED = 1200      # speed = SPEED / sqrt(mass) units per second
 LUNGE = 1.0       # split when prey is within this many "half-cell reaches" (0 = never split)
 CHASE = 6.0       # seconds without getting closer before we give up a chase
 SULK = 20.0       # how long we then leave that player alone
 
-# Whether we can eat a player decides how we treat it. A player with a cell that our strongest
-# cell can eat is prey: we hunt it the way Hunter does, and it gets nothing from us, however kind
-# it has been. With every other player we play tit for tat in its friendly form: the first move is
-# a gift, and after that a player gets one gift from us for every gift it gives us, and nothing
-# otherwise. A player that took our opening gift and never gave anything back is not fed again,
-# and not attacked either: tit for tat punishes by withholding, and only being edible makes
-# someone prey. Players move from one group to the other as the masses change.
+# Whether we can eat a player decides how we treat it. PEER is the engine's own eating line seen
+# from the other side: a cell that weighs more than PEER (1 / EAT) times our strongest cell is one
+# we can't eat, a peer, and a player with a cell at or below that line is prey. We hunt prey the
+# way Hunter does, and it gets nothing from us, however kind it has been. With every other player
+# we play tit for tat in its friendly form: the first move is a gift, and after that a player gets
+# one gift from us for every gift it gives us, and nothing otherwise. A player that took our
+# opening gift and never gave anything back is not fed again, and not attacked either: tit for
+# tat punishes by withholding, and only being edible makes someone prey. Players move from one
+# group to the other as the masses change.
 #
 # Kindness never overrides survival. Anything that can eat our weakest cell is fled from, kind
 # or not, and we never give to a cell that the gift would lift out of our reach (as in Tit For
@@ -52,7 +56,7 @@ def tick(view, mem, rng):
     if close:
         return {"move": flee(me, close, width, height)}
 
-    edible = {b.owner for b in view.blobs if EAT * b.mass <= strongest}  # players with a cell we can eat
+    edible = {b.owner for b in view.blobs if b.mass <= PEER * strongest}  # players with a cell we can eat
 
     if len(me.cells) == 1 and me.mass >= MIN_MASS:  # every cell over the minimum ejects, so give from one
         target = whom_to_feed(view, mem, book, me, edible)
@@ -61,7 +65,7 @@ def tick(view, mem, rng):
 
     sulking = {o: t for o, t in mem.get("sulk", {}).items() if t > view.t}
     mem["sulk"] = sulking
-    prey = next((b for b in view.blobs if EAT * b.mass <= strongest and b.owner not in sulking), None)
+    prey = next((b for b in view.blobs if b.mass <= PEER * strongest and b.owner not in sulking), None)
 
     if prey:
         d = math.hypot(prey.x - me.x, prey.y - me.y)
@@ -83,7 +87,7 @@ def tick(view, mem, rng):
         action = {"move": angle}
         half = strongest / 2
         reach = 2 * math.sqrt(half) + SPEED / math.sqrt(half)  # a half-cell's body plus its burst
-        if (len(me.cells) == 1 and half >= 30 and strongest >= 60 and EAT * prey.mass <= half
+        if (len(me.cells) == 1 and half >= 30 and strongest >= 60 and prey.mass <= PEER * half
                 and 2 * math.sqrt(strongest) * 1.5 < d <= LUNGE * reach):
             action["split"] = angle
         return action
@@ -142,7 +146,7 @@ def feed(view, mem, book, me, target):
     edge = gap(me, target) - 2 * math.sqrt(me.mass)  # between the two edges
     flight = 1 - math.sqrt(max(0.0, 1 - edge / 150))  # seconds the pellet takes to get there
     angle = math.atan2(target.y + target.vy * flight - me.y, target.x + target.vx * flight - me.x)
-    if edge <= REACH and view.t - mem.get("shot", -9.0) > 1.5:
+    if edge <= REACH and view.t - mem.get("shot", -99.0) > COOLDOWN:
         r = ledger(book, target.owner)
         r["shots"] += 1
         mem["shot"] = view.t

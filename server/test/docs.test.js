@@ -27,6 +27,18 @@ test("numbers derived from the config are computed, not copied", () => {
   assert.equal(slower.decisionHz, 10, "changing the config changes what the docs say");
 });
 
+test("the gift payoffs the docs quote come from the config and form a prisoner's dilemma", () => {
+  const d = derivedValues(CONFIG);
+  assert.equal(d.giftTemptation, CONFIG.eject.giftBenefit);
+  assert.equal(d.giftReward, CONFIG.eject.giftBenefit - CONFIG.eject.giftCost);
+  assert.equal(d.giftSucker, -CONFIG.eject.giftCost);
+  assert.equal(d.giftNetGain, d.giftReward);
+  assert.equal(d.selfFeedLoss, CONFIG.eject.giftCost - CONFIG.eject.pelletMass);
+  assert.ok(d.giftTemptation > d.giftReward && d.giftReward > 0 && 0 > d.giftSucker, "T > R > P > S with P = 0");
+  assert.ok(2 * d.giftReward > d.giftTemptation + d.giftSucker, "2R > T + S");
+  assert.ok(d.selfFeedLoss > 0, "feeding yourself never gains");
+});
+
 test("the documentation pages exist and every token in them resolves", () => {
   const { pages, unresolved } = loadDocs(path.join(ROOT, "docs"), context);
   assert.deepEqual(unresolved, [], "a {{token}} in the docs that the config can't fill in");

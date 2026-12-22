@@ -12,7 +12,8 @@ EAT = 1.2
 DANGER = 130
 SPEED = 1200
 
-# Defection in its purest form: every gift is a pure gain, and giving costs 17% of the pellet,
+# Defection in its purest form: a gift taken is a pure gain (it is worth 24 to whoever absorbs it
+# and costs the receiver nothing), while giving costs 12 and a pellet fed to yourself returns only 10,
 # so the free rider never ejects. It does cooperate in one way, and only in its own interest:
 # when it sees a pellet being aimed at it, it stops so that the gift lands.
 #
@@ -26,7 +27,7 @@ def tick(view, mem, rng):
 
     for e in view.events:
         if e.type == "absorbed" and e.by == me.id and e.owner != me.id:
-            mem["taken"] = mem.get("taken", 0) + e.mass  # the ledger: given is always 0
+            mem["taken"] = mem.get("taken", 0) + e.mass  # the ledger of what gifts were worth to us: given is always 0
         elif e.type == "eject" and e.owner != me.id:
             toward_me = math.atan2(me.y - e.y, me.x - e.x)
             aimed = abs((e.angle - toward_me + math.pi) % (2 * math.pi) - math.pi) < 0.35
