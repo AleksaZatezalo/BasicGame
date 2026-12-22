@@ -57,12 +57,12 @@ function stats(cell, seed, g) {
 }
 
 // `finished` is how many seeds of each cell are done; `partial` is how many generations the next seed has stored.
-function build({ finished = { "0|15": 4, "1|15": 4, "0|240": 4, "1|240": 2 }, partial = { "1|240": 3 } } = {}) {
+function build({ finished = { "0|15": 4, "1|15": 4, "0|240": 4, "1|240": 2 }, partial = { "1|240": 3 }, seeds = config.seeds } = {}) {
   const store = new LabStore(":memory:");
-  const sweepId = store.createSweep({ name: "synthetic", preset: null, config, git: { commit: "c0ffee", dirty: false } });
+  const sweepId = store.createSweep({ name: "synthetic", preset: null, config: { ...config, seeds }, git: { commit: "c0ffee", dirty: false } });
   const plan = [];
   for (const [cell, n] of Object.entries(finished)) {
-    for (let seed = 1; seed <= config.seeds; seed++) plan.push({ cell, seed, upTo: seed <= n ? GENERATIONS : seed === n + 1 && partial[cell] ? partial[cell] : 0 });
+    for (let seed = 1; seed <= seeds; seed++) plan.push({ cell, seed, upTo: seed <= n ? GENERATIONS : seed === n + 1 && partial[cell] ? partial[cell] : 0 });
   }
   store.ensureRuns(
     sweepId,
@@ -82,6 +82,7 @@ function build({ finished = { "0|15": 4, "1|15": 4, "0|240": 4, "1|240": 2 }, pa
 
 const cellOf = (summary, g, l) => summary.cells.find((c) => c.killerGain === g && c.meanPartnership === l);
 const OPTIONS = { bootstrapResamples: 600, bandResamples: 200 };
+const LEAST = EXPERIMENT.stats.minBootstrapSeeds; // seeds from which an interval is a bootstrap, and below which it is the range
 
 test("the tail is the last quarter of the generations, and at least one", () => {
   assert.equal(tailLength(200, 0.25), 50);
@@ -106,8 +107,10 @@ test("reciprocity survival of a cell is the mean over its seeds of each seed's m
     assert.ok(c.metrics.tftShare.lo <= c.metrics.tftShare.mean && c.metrics.tftShare.mean <= c.metrics.tftShare.hi);
     assert.equal(c.seedsDone, 4);
     assert.equal(c.complete, true);
-    const expected = bootstrapMean(perSeed, { resamples: OPTIONS.bootstrapResamples, confidence: EXPERIMENT.stats.confidence, rng: rngFor(`${summary.sweep.configHash}|${g}|${l}|tftShare`) });
-    assert.deepEqual(c.metrics.tftShare, expected, "the interval is the bootstrap over SEEDS, with a generator named by the cell");
+    const expected = bootstrapMean(perSeed, { resamples: OPTIONS.bootstrapResamples, confidence: EXPERIMENT.stats.confidence, minSeeds: LEAST, rng: rngFor(`${summary.sweep.configHash}|${g}|${l}|tftShare`) });
+    assert.deepEqual(c.metrics.tftShare, expected, "the interval is made over SEEDS, with a generator named by the cell");
+    assert.equal(c.metrics.tftShare.kind, "range", "and four seeds are too few for a bootstrap");
+    assert.deepEqual([c.metrics.tftShare.lo, c.metrics.tftShare.hi], [Math.min(...perSeed), Math.max(...perSeed)]);
   }
   assert.ok(cellOf(summary, 0, 240).metrics.tftShare.mean > 0.25, "this cell's TFT grew");
   assert.ok(cellOf(summary, 0, 15).metrics.tftShare.mean < 0.25, "and this one's died back");
@@ -274,8 +277,66 @@ test("a cell's detail says which generations are the tail and how its intervals 
   const s = sweepSummary(store, "synthetic", OPTIONS);
   assert.equal(d.tailGenerations, 2);
   assert.equal(d.tailGenerations, s.tailGenerations);
-  assert.deepEqual(d.stats, { tailFraction: 0.25, confidence: 0.95, resamples: 600 });
+  assert.deepEqual(d.stats, { tailFraction: 0.25, confidence: 0.95, resamples: 600, minBootstrapSeeds: 5 });
   assert.deepEqual(d.stats, s.stats);
+});
+
+test("an interval is a bootstrap from five seeds on and the range of the seeds below that, in every place the numbers are given", () => {
+  const { store } = build({ seeds: 6, finished: { "0|15": 6, "1|15": 5, "0|240": 4, "1|240": 3 }, partial: { "0|240": 3 } });
+  const summary = sweepSummary(store, "synthetic", OPTIONS);
+  const kinds = (c) => [...Object.values(c.metrics).map((m) => m.kind), c.theory.w.kind, c.theory.margin.kind];
+  const expectKind = (g, l, kind, seeds) => {
+    const c = cellOf(summary, g, l);
+    assert.equal(c.seedsDone, seeds);
+    assert.ok(kinds(c).every((k) => k === kind), `${g}|${l} with ${seeds} seeds: ${kinds(c)}`);
+    for (const m of [...Object.values(c.metrics), c.theory.w, c.theory.margin]) assert.equal(m.n, seeds);
+  };
+  expectKind(0, 15, "bootstrap", 6);
+  expectKind(1, 15, "bootstrap", 5);
+  expectKind(0, 240, "range", 4);
+  expectKind(1, 240, "range", 3);
+
+  // the range is the smallest and the largest seed, whatever else is going on in the cell
+  const four = cellOf(summary, 0, 240).metrics.tftShare;
+  const perSeed = [1, 2, 3, 4].map((seed) => mean([GENERATIONS - 2, GENERATIONS - 1].map((g) => tftCount("0|240", seed, g) / POP)));
+  assert.deepEqual([four.lo, four.hi], [Math.min(...perSeed), Math.max(...perSeed)]);
+  assert.ok(four.lo < four.mean && four.mean < four.hi);
+
+  // the headline numbers of the cell's detail, from the seeds that finished
+  const d = cellDetail(store, "synthetic", 0, 240, OPTIONS);
+  assert.ok([d.length.measured, d.length.measuredWithoutBetrayer, d.length.measuredFromSeparation, d.theory.w, d.theory.margin].every((m) => m.kind === "range" && m.n === 4));
+  const full = cellDetail(store, "synthetic", 0, 15, OPTIONS);
+  assert.ok([full.length.measured, full.length.measuredWithoutBetrayer, full.length.measuredFromSeparation, full.theory.w, full.theory.margin].every((m) => m.kind === "bootstrap" && m.n === 6));
+  assert.ok(full.shares.every((x) => x.series.every((p) => p.n === 6 && p.kind === "bootstrap")));
+  assert.ok(full.giftShare.every((p) => p.n === 6 && p.kind === "bootstrap"));
+});
+
+test("a history drawn from five seeds at some generations and four at others has both kinds, each point saying which", () => {
+  // seeds 1 to 4 of the cell have finished, the fifth has stored three generations, the sixth none
+  const { store } = build({ seeds: 6, finished: { "0|15": 4, "1|15": 4, "0|240": 4, "1|240": 4 }, partial: { "0|15": 3 } });
+  const d = cellDetail(store, "synthetic", 0, 15, OPTIONS);
+  const at = (series) => series.map((p) => [p.n, p.kind]);
+  const expected = [[5, "bootstrap"], [5, "bootstrap"], [5, "bootstrap"], [4, "range"], [4, "range"], [4, "range"], [4, "range"], [4, "range"]];
+  assert.deepEqual(at(d.shares[2].series), expected);
+  assert.deepEqual(at(d.giftShare), expected, "the same for the share of income that was gifts");
+  const values = (g, seeds) => seeds.map((seed) => tftCount("0|15", seed, g) / POP);
+  assert.deepEqual([d.shares[2].series[3].lo, d.shares[2].series[3].hi], [Math.min(...values(3, [1, 2, 3, 4])), Math.max(...values(3, [1, 2, 3, 4]))], "four seeds: their range");
+  const five = d.shares[2].series[1];
+  assert.ok(five.lo >= Math.min(...values(1, [1, 2, 3, 4, 5])) && five.hi <= Math.max(...values(1, [1, 2, 3, 4, 5])), "five: a bootstrap interval, inside their range");
+  assert.equal(d.shares[2].series.length, GENERATIONS);
+});
+
+test("minBootstrapSeeds is an option like every other number here: it moves the line and is reported with the intervals", () => {
+  const { store } = build();
+  const lowered = { ...OPTIONS, minBootstrapSeeds: 3 };
+  const c = cellOf(sweepSummary(store, "synthetic", lowered), 0, 240);
+  assert.equal(c.metrics.tftShare.kind, "bootstrap");
+  assert.equal(c.theory.w.kind, "bootstrap");
+  assert.equal(sweepSummary(store, "synthetic", lowered).stats.minBootstrapSeeds, 3);
+  assert.equal(cellDetail(store, "synthetic", 0, 240, lowered).stats.minBootstrapSeeds, 3);
+  assert.equal(cellDetail(store, "synthetic", 0, 240, lowered).shares[2].series[7].kind, "bootstrap");
+  const raised = { ...OPTIONS, minBootstrapSeeds: 5 };
+  assert.equal(cellOf(sweepSummary(store, "synthetic", raised), 0, 240).metrics.tftShare.kind, "range");
 });
 
 test("the summary says how fine to look for the predicted boundary, from the config, and not as part of how intervals were made", () => {

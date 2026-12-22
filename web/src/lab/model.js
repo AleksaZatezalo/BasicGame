@@ -138,15 +138,59 @@ export function seedsText(cell) {
 /** The cell's w minus its threshold, or null if the theory has nothing for it. */
 export const cellMargin = (cell) => cell.theory?.margin?.value ?? null;
 
+// ---- what an interval is -----------------------------------------------------------------------------------
+// A number that comes from several seeds has { lo, hi, n, kind }. Its kind says how lo and hi were made. "bootstrap" is a
+// bootstrap interval, which needs enough seeds to resample. "range" is the smallest and the largest of the seeds themselves,
+// which is all that fewer can give, and it is called min-max wherever it is shown. One seed has no interval.
+
+export const RANGE_NAME = "min-max";
+
+const percent = (stats) => Math.round((stats?.confidence ?? 0.95) * 100);
+
+/** What to call an interval in a label. A kind that the data does not say is not given a name that claims more than that. */
+export function intervalName(kind, stats) {
+  if (kind === "range") return RANGE_NAME;
+  if (kind === "bootstrap") return `${percent(stats)}% bootstrap interval`;
+  return "interval";
+}
+
+/** Which kinds of interval these numbers ({ lo, hi, n, kind }, or nothing) have, as a Set. A number from one seed, or with no ends, has none. */
+export function intervalKinds(values) {
+  const kinds = new Set();
+  for (const v of values) if (v && v.n > 1 && Number.isFinite(v.lo) && Number.isFinite(v.hi)) kinds.add(v.kind ?? null);
+  return kinds;
+}
+
+/** The one kind that all of these have: "range", "bootstrap", null if they have no interval, and "mixed" if they differ (which the numbers of one cell do not). */
+export function sharedKind(values) {
+  const kinds = intervalKinds(values);
+  return kinds.size === 0 ? null : kinds.size === 1 ? [...kinds][0] : "mixed";
+}
+
+/**
+ * The words that say what the intervals on show are, from the kinds among them, or null if there are none. `reached` finishes
+ * "where 5 or more have ...", and without `article` the phrase starts a label ("Band: ...") and not a sentence.
+ */
+export function intervalClause(kinds, stats, { reached = "finished", article = true } = {}) {
+  const least = stats?.minBootstrapSeeds;
+  const bootstrap = `${article ? "a " : ""}${percent(stats)}% bootstrap interval over seeds`;
+  const range = `${article ? "the " : ""}range of the seeds (${RANGE_NAME})`;
+  const hasBootstrap = kinds.has("bootstrap");
+  const hasRange = kinds.has("range");
+  if (hasBootstrap && hasRange) return `${bootstrap} where ${least} or more have ${reached}, and the range of the seeds (${RANGE_NAME}) where fewer have`;
+  if (hasBootstrap) return bootstrap;
+  if (hasRange) return `${range}, as fewer than ${least} have ${reached}`;
+  return null;
+}
+
 /** A sentence for a cell that says everything its colour and its text say, for anyone who cannot see them. */
 export function describeCell(summary, cell, metric) {
   const info = summary.metrics[metric];
   const where = `Killer gain ${cell.killerGain}, partnerships last ${formatSeconds(cell.meanPartnership)}`;
   const value = cellValue(cell, metric);
-  const confidence = Math.round((summary.stats?.confidence ?? 0.95) * 100);
   const seeds = seedsText(cell);
   if (!value) return `${where}: no seed has finished (${seeds}).`;
-  const interval = value.n > 1 ? `, ${confidence}% interval ${formatMetric(info, value.lo)} to ${formatMetric(info, value.hi)}` : "";
+  const interval = value.n > 1 ? `, ${intervalName(value.kind, summary.stats)} ${formatMetric(info, value.lo)} to ${formatMetric(info, value.hi)}` : "";
   const status = cellStatus(cell) === "complete" ? "" : ", not complete";
   const margin = cellMargin(cell);
   return `${where}: ${info.label} ${formatMetric(info, value.mean)}${interval}, from ${seeds}${status}${margin === null ? "" : `. w minus its threshold ${formatSigned(margin)}`}.`;
@@ -173,11 +217,11 @@ export function theoryRows(detail) {
   if (!t) return [];
   const { benefit, cost } = detail.sweep.rules;
   const g = detail.cell.killerGain;
-  const interval = (v) => ({ value: v?.value ?? null, lo: v?.lo ?? null, hi: v?.hi ?? null });
+  const interval = (v) => ({ value: v?.value ?? null, lo: v?.lo ?? null, hi: v?.hi ?? null, n: v?.n ?? null, kind: v?.kind ?? null });
   return [
     { id: "w", symbol: "w", name: "Continuation probability", meaning: "the chance that another exchange of gifts follows an exchange, estimated from the partnerships that no BETRAYER was in, those cut off by the end of a generation allowed for", digits: 3, ...interval(t.w) },
-    { id: "M", symbol: "M", name: "Partner mass", meaning: "the mean mass of the two partners at an exchange", digits: 0, value: t.partnerMass ?? null, lo: null, hi: null },
-    { id: "threshold", symbol: "1 \u2212 (b \u2212 c) / (b + g\u00b7M)", name: "Threshold", meaning: `with the gift's benefit b = ${benefit} and cost c = ${cost}, and the killer gain g = ${g}`, digits: 3, value: t.threshold ?? null, lo: null, hi: null },
+    { id: "M", symbol: "M", name: "Partner mass", meaning: "the mean mass of the two partners at an exchange", digits: 0, value: t.partnerMass ?? null, lo: null, hi: null, n: null, kind: null },
+    { id: "threshold", symbol: "1 \u2212 (b \u2212 c) / (b + g\u00b7M)", name: "Threshold", meaning: `with the gift's benefit b = ${benefit} and cost c = ${cost}, and the killer gain g = ${g}`, digits: 3, value: t.threshold ?? null, lo: null, hi: null, n: null, kind: null },
     { id: "margin", symbol: "w \u2212 threshold", name: "Margin", meaning: "zero on the predicted boundary", digits: 3, ...interval(t.margin) },
   ];
 }
@@ -215,6 +259,12 @@ export function formatCell(value, column = {}) {
   return column.digits === "raw" ? String(value) : formatValue(value, column.digits ?? null);
 }
 
+/** What a table says the lo and hi beside some numbers are: their kind's name, "mixed" if they differ, nothing if there is no interval. */
+function intervalCell(values, stats) {
+  const kind = sharedKind(values);
+  return kind === null ? null : kind === "mixed" ? "mixed" : intervalName(kind, stats);
+}
+
 const part = (name, v) => ({ [name]: v?.mean ?? v?.value ?? null, [`${name}Lo`]: v?.lo ?? null, [`${name}Hi`]: v?.hi ?? null });
 const withInterval = (key, label = key, digits) => [{ key, label, digits }, { key: `${key}Lo`, label: `${label}Lo`, digits }, { key: `${key}Hi`, label: `${label}Hi`, digits }];
 
@@ -230,6 +280,7 @@ export function heatmapTable(summary, only = null) {
     { key: "meanPartnershipSeconds", label: "meanPartnershipSeconds", digits: "raw" },
     { key: "seedsDone", label: "seedsFinished", digits: "raw" },
     { key: "seedsPlanned", label: "seedsPlanned", digits: "raw" },
+    { key: "interval", label: "interval" },
     ...metrics.flatMap((m) => withInterval(m, m, digitsOf(m))),
     ...withInterval("w", "w", 3),
     { key: "threshold", label: "threshold", digits: 3 },
@@ -242,6 +293,7 @@ export function heatmapTable(summary, only = null) {
     meanPartnershipSeconds: c.meanPartnership === NEVER ? Infinity : c.meanPartnership,
     seedsDone: c.seedsDone,
     seedsPlanned: c.seedsPlanned,
+    interval: intervalCell([...metrics.map((m) => c.metrics[m]), c.theory?.w, c.theory?.margin], summary.stats),
     ...Object.assign({}, ...metrics.map((m) => part(m, c.metrics[m]))),
     ...part("w", c.theory?.w),
     ...part("margin", c.theory?.margin),
@@ -262,13 +314,14 @@ export function sharesTable(detail) {
     { key: "mean", label: "mean", digits: 3 },
     { key: "lo", label: "lo", digits: 3 },
     { key: "hi", label: "hi", digits: 3 },
+    { key: "interval", label: "interval" },
     { key: "seeds", label: "seeds", digits: "raw" },
     ...seeds.map((s) => ({ key: `seed${s}`, label: `seed${s}`, digits: 3 })),
   ];
   const rows = [];
   for (const strategy of detail.shares) {
     for (const p of strategy.series) {
-      const row = { generation: p.generation, strategy: strategy.name, mean: p.mean, lo: p.lo, hi: p.hi, seeds: p.n };
+      const row = { generation: p.generation, strategy: strategy.name, mean: p.mean, lo: p.lo, hi: p.hi, interval: intervalCell([p], detail.stats), seeds: p.n };
       for (const s of strategy.perSeed) row[`seed${s.seed}`] = s.values[p.generation] ?? null;
       rows.push(row);
     }
@@ -278,8 +331,8 @@ export function sharesTable(detail) {
 export const sharesCsv = (detail) => tableCsv(sharesTable(detail));
 
 export const giftShareTable = (detail) => ({
-  columns: [{ key: "generation", label: "generation", digits: "raw" }, { key: "mean", label: "giftShareOfIncome", digits: 3 }, { key: "lo", label: "lo", digits: 3 }, { key: "hi", label: "hi", digits: 3 }, { key: "n", label: "seeds", digits: "raw" }],
-  rows: detail.giftShare.map((p) => ({ generation: p.generation, mean: p.mean, lo: p.lo, hi: p.hi, n: p.n })),
+  columns: [{ key: "generation", label: "generation", digits: "raw" }, { key: "mean", label: "giftShareOfIncome", digits: 3 }, { key: "lo", label: "lo", digits: 3 }, { key: "hi", label: "hi", digits: 3 }, { key: "interval", label: "interval" }, { key: "n", label: "seeds", digits: "raw" }],
+  rows: detail.giftShare.map((p) => ({ generation: p.generation, mean: p.mean, lo: p.lo, hi: p.hi, interval: intervalCell([p], detail.stats), n: p.n })),
 });
 export const giftShareCsv = (detail) => tableCsv(giftShareTable(detail));
 
@@ -304,7 +357,7 @@ export function lengthRows(detail) {
     rows.push({ id: "configured", label: "Configured mean (the control)", value: l.configured, lo: null, hi: null, reference: true });
     rows.push({ id: "expected", label: "Expected from separations alone (half of it: either partner's separation ends a pair)", value: l.expectedFromSeparation, lo: null, hi: null, reference: true });
   }
-  const measured = (id, label, v) => v && rows.push({ id, label, value: v.value, lo: v.lo, hi: v.hi, reference: false });
+  const measured = (id, label, v) => v && rows.push({ id, label, value: v.value, lo: v.lo, hi: v.hi, n: v.n, kind: v.kind, reference: false });
   measured("measured", "Measured, all partnerships (cut-off ones allowed for)", l.measured);
   measured("withoutBetrayer", "Measured, partnerships with no BETRAYER", l.measuredWithoutBetrayer);
   measured("separation", "Time at risk per separation", l.measuredFromSeparation);
@@ -313,8 +366,8 @@ export function lengthRows(detail) {
 }
 
 export const lengthTable = (detail) => ({
-  columns: [{ key: "label", label: "measure" }, { key: "value", label: "seconds", digits: 1 }, { key: "lo", label: "lo", digits: 1 }, { key: "hi", label: "hi", digits: 1 }],
-  rows: lengthRows(detail),
+  columns: [{ key: "label", label: "measure" }, { key: "value", label: "seconds", digits: 1 }, { key: "lo", label: "lo", digits: 1 }, { key: "hi", label: "hi", digits: 1 }, { key: "interval", label: "interval" }],
+  rows: lengthRows(detail).map((r) => ({ ...r, interval: intervalCell([r], detail.stats) })),
 });
 export const lengthCsv = (detail) => tableCsv(lengthTable(detail));
 

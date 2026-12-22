@@ -18,6 +18,9 @@ import {
   heatmapTable,
   incomeCsv,
   incomeTable,
+  intervalClause,
+  intervalKinds,
+  intervalName,
   keyOf,
   labSearch,
   lengthCsv,
@@ -31,6 +34,7 @@ import {
   progressText,
   readLabState,
   refreshDue,
+  sharedKind,
   cellStatus,
   cellValue,
   seedsText,
@@ -68,8 +72,11 @@ const table = (csv) => {
   return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]])));
 };
 
-const summary = makeSummary();
+const summary = makeSummary(); // 4 seeds planned, 3 finished in each cell: too few for a bootstrap
 const detail = makeDetail(0.5, 60);
+const six = makeSummary({ seeds: 6, finished: 6, partial: 0 }); // enough for one
+const sixDetail = makeDetail(0.5, 60, { seeds: 6, finished: 6, partial: 0 });
+const STATS = { confidence: 0.95, minBootstrapSeeds: 5 };
 
 test("a cell's key reads back into its two values, 'never' included, and anything else is refused", () => {
   assert.deepEqual(parseCellKey("0.25:60"), { killerGain: 0.25, meanPartnership: 60 });
@@ -124,8 +131,15 @@ test("a cell is described in words, with the numbers its colour and its text giv
   const cell = summary.cells.find((c) => c.killerGain === 0.5 && c.meanPartnership === 60);
   const text = describeCell(summary, cell, "tftShare");
   const v = cell.metrics.tftShare;
-  assert.equal(text, `Killer gain 0.5, partnerships last 60 s: TFT share ${v.mean.toFixed(3)}, 95% interval ${v.lo.toFixed(3)} to ${v.hi.toFixed(3)}, from 3 of 4 seeds, not complete. w minus its threshold \u22120.${Math.round(-cell.theory.margin.value * 1000)}.`);
-  assert.match(describeCell(summary, cell, "meanFitness"), /Mean fitness \d+, 95% interval \d+ to \d+/);
+  assert.equal(v.kind, "range", "three seeds are too few for a bootstrap");
+  assert.equal(text, `Killer gain 0.5, partnerships last 60 s: TFT share ${v.mean.toFixed(3)}, min-max ${v.lo.toFixed(3)} to ${v.hi.toFixed(3)}, from 3 of 4 seeds, not complete. w minus its threshold \u22120.${Math.round(-cell.theory.margin.value * 1000)}.`);
+  assert.match(describeCell(summary, cell, "meanFitness"), /Mean fitness \d+, min-max \d+ to \d+/);
+  assert.doesNotMatch(text, /bootstrap|95%/, "and it is not called an interval of any level");
+  const boot = six.cells.find((c) => c.killerGain === 0.5 && c.meanPartnership === 60);
+  const b = boot.metrics.tftShare;
+  assert.equal(b.kind, "bootstrap");
+  assert.equal(describeCell(six, boot, "tftShare"), `Killer gain 0.5, partnerships last 60 s: TFT share ${b.mean.toFixed(3)}, 95% bootstrap interval ${b.lo.toFixed(3)} to ${b.hi.toFixed(3)}, from 6 seeds. w minus its threshold \u2212${(-boot.theory.margin.value).toFixed(3)}.`);
+  assert.match(describeCell(six, boot, "meanFitness"), /Mean fitness \d+, 95% bootstrap interval \d+ to \d+/);
   const bare = { ...cell, seedsDone: 0, seedsStarted: 0, metrics: { tftShare: null }, theory: null };
   assert.equal(describeCell(summary, bare, "tftShare"), "Killer gain 0.5, partnerships last 60 s: no seed has finished (not started).");
   const single = { ...cell, metrics: { tftShare: { mean: 0.2, lo: 0.2, hi: 0.2, n: 1 } }, theory: null };
@@ -133,6 +147,40 @@ test("a cell is described in words, with the numbers its colour and its text giv
   const never = { ...cell, meanPartnership: "never" };
   assert.match(describeCell(summary, never, "tftShare"), /partnerships last never:/);
   for (const c of summary.cells) for (const m of Object.keys(summary.metrics)) assert.ok(!CONCLUSION_WORDS.test(describeCell(summary, c, m)));
+});
+
+test("an interval is named for how it was made: min-max for a range, the level for a bootstrap, and nothing grander than 'interval' for what is not said", () => {
+  assert.equal(intervalName("range", STATS), "min-max");
+  assert.equal(intervalName("bootstrap", STATS), "95% bootstrap interval");
+  assert.equal(intervalName("bootstrap", { confidence: 0.9 }), "90% bootstrap interval", "the level is the API's");
+  assert.equal(intervalName(undefined, STATS), "interval");
+  assert.equal(intervalName(null, STATS), "interval");
+});
+
+test("the kinds of interval among some numbers leave out what has none: one seed, no ends, nothing", () => {
+  const range = { n: 3, lo: 1, hi: 2, kind: "range" };
+  const boot = { n: 6, lo: 1, hi: 2, kind: "bootstrap" };
+  assert.deepEqual([...intervalKinds([range, boot, range])].sort(), ["bootstrap", "range"]);
+  assert.deepEqual([...intervalKinds([{ n: 1, lo: 1, hi: 1, kind: "range" }, null, undefined, { n: 4, lo: null, hi: null, kind: "range" }])], []);
+  assert.equal(sharedKind([range, range]), "range");
+  assert.equal(sharedKind([boot]), "bootstrap");
+  assert.equal(sharedKind([range, boot]), "mixed");
+  assert.equal(sharedKind([null, { n: 1, lo: 1, hi: 1, kind: "range" }]), null);
+  assert.equal(sharedKind([]), null);
+});
+
+test("what the intervals on show are is said from the kinds among them, with the least number of seeds from the API", () => {
+  const kinds = (...k) => new Set(k);
+  assert.equal(intervalClause(kinds("bootstrap"), STATS), "a 95% bootstrap interval over seeds");
+  assert.equal(intervalClause(kinds("range"), STATS), "the range of the seeds (min-max), as fewer than 5 have finished");
+  assert.equal(intervalClause(kinds("bootstrap", "range"), STATS), "a 95% bootstrap interval over seeds where 5 or more have finished, and the range of the seeds (min-max) where fewer have");
+  assert.equal(intervalClause(kinds(), STATS), null);
+  const label = { reached: "reached the generation", article: false };
+  assert.equal(intervalClause(kinds("bootstrap"), STATS, label), "95% bootstrap interval over seeds");
+  assert.equal(intervalClause(kinds("range"), STATS, label), "range of the seeds (min-max), as fewer than 5 have reached the generation");
+  assert.equal(intervalClause(kinds("range", "bootstrap"), STATS, label), "95% bootstrap interval over seeds where 5 or more have reached the generation, and the range of the seeds (min-max) where fewer have");
+  assert.equal(intervalClause(kinds("range"), { ...STATS, minBootstrapSeeds: 8 }), "the range of the seeds (min-max), as fewer than 8 have finished", "the number is not written here");
+  for (const k of [kinds("bootstrap"), kinds("range"), kinds("bootstrap", "range")]) assert.ok(!CONCLUSION_WORDS.test(intervalClause(k, STATS)));
 });
 
 test("progress is a line of counts and a state, and says what it does not know", () => {
@@ -153,7 +201,7 @@ test("progress is a line of counts and a state, and says what it does not know",
 test("the heatmap's CSV has every cell with every metric, its interval and the theory's numbers", () => {
   const rows = table(heatmapCsv(summary));
   assert.equal(rows.length, 9);
-  assert.deepEqual(Object.keys(rows[0]).slice(0, 4), ["killerGain", "meanPartnershipSeconds", "seedsFinished", "seedsPlanned"]);
+  assert.deepEqual(Object.keys(rows[0]).slice(0, 5), ["killerGain", "meanPartnershipSeconds", "seedsFinished", "seedsPlanned", "interval"]);
   for (const m of Object.keys(summary.metrics)) for (const suffix of ["", "Lo", "Hi"]) assert.ok(`${m}${suffix}` in rows[0], `${m}${suffix}`);
   for (const k of ["w", "wLo", "wHi", "margin", "marginLo", "marginHi", "partnerMass", "threshold", "partnershipsWithoutBetrayer"]) assert.ok(k in rows[0], k);
   summary.cells.forEach((cell, i) => {
@@ -164,7 +212,19 @@ test("the heatmap's CSV has every cell with every metric, its interval and the t
     assert.equal(Number(rows[i].margin), cell.theory.margin.value);
     assert.equal(Number(rows[i].threshold), cell.theory.threshold);
     assert.equal(Number(rows[i].seedsFinished), 3);
+    assert.equal(rows[i].interval, "min-max", "what lo and hi are in this row: three seeds give their range");
   });
+  const enough = table(heatmapCsv(six));
+  assert.ok(enough.every((r) => r.interval === "95% bootstrap interval"));
+  const alone = table(heatmapCsv(makeSummary({ seeds: 1, finished: 1, partial: 0 })));
+  assert.ok(alone.every((r) => r.interval === ""), "one seed has no interval to name");
+  // the numbers of one cell are from the same seeds and so have the same kind; if they ever did not, the row says that and does not pick one
+  const odd = structuredClone(summary);
+  odd.cells[0].metrics.giftRate = { ...odd.cells[0].metrics.giftRate, n: 6, kind: "bootstrap" };
+  assert.deepEqual(heatmapTable(odd).rows.map((r) => r.interval).slice(0, 2), ["mixed", "min-max"]);
+  const oneMetric = heatmapTable(summary, "tftShare");
+  assert.ok(oneMetric.columns.some((c) => c.key === "interval"), "the table under the heatmap says it too");
+  assert.ok(oneMetric.rows.every((r) => r.interval === "min-max"));
 });
 
 test("a cell with nothing to report has empty fields, not zeros, and a length that never ends is the word", () => {
@@ -180,7 +240,10 @@ test("a cell with nothing to report has empty fields, not zeros, and a length th
 test("the shares CSV has a line for each generation of each strategy, with each seed's own value", () => {
   const rows = table(sharesCsv(detail));
   assert.equal(rows.length, 4 * 8);
-  assert.deepEqual(Object.keys(rows[0]), ["generation", "strategy", "mean", "lo", "hi", "seeds", "seed1", "seed2", "seed3", "seed4"]);
+  assert.deepEqual(Object.keys(rows[0]), ["generation", "strategy", "mean", "lo", "hi", "interval", "seeds", "seed1", "seed2", "seed3", "seed4"]);
+  assert.ok(rows.every((r) => r.interval === "min-max"), "four seeds at most, so the range of the seeds that have got as far");
+  const long = table(sharesCsv(sixDetail));
+  assert.ok(long.every((r) => r.interval === "95% bootstrap interval"));
   const tft = detail.shares[2];
   for (const row of rows.filter((r) => r.strategy === "TFT")) {
     const g = Number(row.generation);
@@ -197,15 +260,19 @@ test("the shares CSV has a line for each generation of each strategy, with each 
 test("the other charts' CSVs have their rows, in the units of the chart", () => {
   const gifts = table(giftShareCsv(detail));
   assert.equal(gifts.length, 8);
-  assert.deepEqual(Object.keys(gifts[0]), ["generation", "giftShareOfIncome", "lo", "hi", "seeds"]);
+  assert.deepEqual(Object.keys(gifts[0]), ["generation", "giftShareOfIncome", "lo", "hi", "interval", "seeds"]);
+  assert.ok(gifts.every((r) => r.interval === "min-max"));
   const endings = table(endingsCsv(detail));
   assert.deepEqual(endings.map((e) => e.reason), ["separation", "betrayal", "killed", "inactivity", "generation_end"]);
   assert.equal(endings.reduce((s, e) => s + Number(e.partnerships), 0), detail.length.partnerships);
   const length = table(lengthCsv(detail));
   assert.deepEqual(length.map((r) => r.measure.slice(0, 12)), lengthRows(detail).map((r) => r.label.slice(0, 12)));
-  assert.deepEqual(Object.keys(length[0]), ["measure", "seconds", "lo", "hi"]);
+  assert.deepEqual(Object.keys(length[0]), ["measure", "seconds", "lo", "hi", "interval"]);
   assert.equal(length[0].seconds, "60");
   assert.equal(length[0].lo, "");
+  assert.equal(length[0].interval, "", "the configured length is not a measurement");
+  assert.ok(length.filter((r) => r.lo !== "").every((r) => r.interval === "min-max"));
+  assert.ok(table(lengthCsv(sixDetail)).filter((r) => r.lo !== "").every((r) => r.interval === "95% bootstrap interval"));
   const income = table(incomeCsv(detail));
   assert.deepEqual(income.map((r) => r.strategy), ["ALLC", "ALLD", "TFT", "BETRAYER"]);
   assert.equal(Number(income[2].foragingPerPlayerMinute), detail.income[2].foodPerMinute);
@@ -356,6 +423,8 @@ test("the theory's quantities are listed with what each one is, and the numbers 
   assert.equal(rows[2].value, t.threshold);
   assert.equal(rows[3].value, t.margin.value);
   assert.equal(rows[3].hi, t.margin.hi);
+  assert.deepEqual(rows.map((r) => [r.n, r.kind]), [[3, "range"], [null, null], [null, null], [3, "range"]], "w and the margin say what their ends are; M and the threshold have none");
+  assert.deepEqual(theoryRows(sixDetail).map((r) => r.kind), ["bootstrap", null, null, "bootstrap"]);
   assert.match(rows[2].meaning, /b = 24 and cost c = 12, and the killer gain g = 0\.5/, "the rules and the control come from the sweep and the cell");
   assert.equal(rows[2].symbol, "1 \u2212 (b \u2212 c) / (b + g\u00b7M)");
   for (const r of rows) {

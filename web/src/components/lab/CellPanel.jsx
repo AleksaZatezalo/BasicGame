@@ -13,6 +13,9 @@ import {
   hasHistory,
   incomeCsv,
   incomeTable,
+  intervalClause,
+  intervalKinds,
+  intervalName,
   lengthCsv,
   lengthTable,
   parseCellKey,
@@ -32,7 +35,8 @@ function TheoryTable({ detail }) {
   const rows = theoryRows(detail);
   if (!rows.length) return null;
   const t = detail.theory;
-  const confidence = Math.round(detail.stats.confidence * 100);
+  const kinds = intervalKinds(rows);
+  const heading = kinds.size === 1 ? intervalName([...kinds][0], detail.stats) : 'Interval';
   return (
     <figure className="chart">
       <div className="chart-head">
@@ -52,7 +56,7 @@ function TheoryTable({ detail }) {
                 Value
               </th>
               <th scope="col" className="num">
-                {confidence}% interval
+                {heading}
               </th>
             </tr>
           </thead>
@@ -89,11 +93,14 @@ function Charts({ detail, sweepName, cell, busy }) {
     }),
     [detail],
   );
-  const confidence = Math.round(detail.stats.confidence * 100);
+  // the numbers of the tables are from the seeds that have finished; each chart's own subtitle says what its band is
+  const kinds = intervalKinds([detail.length.measured, detail.length.measuredWithoutBetrayer, detail.length.measuredFromSeparation, detail.theory?.w, detail.theory?.margin]);
+  const intervals = intervalClause(kinds, detail.stats);
   return (
     <div className="cell-charts">
       <p className="muted small cell-seeds">
-        {describeSeeds(detail)}. The headline numbers use the seeds that have finished; the lines also show the ones still running, as far as they have got. Intervals are {confidence}% bootstrap intervals over seeds.
+        {describeSeeds(detail)}. The headline numbers use the seeds that have finished; the lines also show the ones still running, as far as they have got.
+        {intervals ? ` Where a number below has an interval, it is ${intervals}.` : ''}
       </p>
       <ChartFrame scene={scenes.shares} fileBase={base('shares')} csv={() => sharesCsv(detail)} table={() => sharesTable(detail)} busy={busy} />
       <ChartFrame scene={scenes.endings} fileBase={base('endings')} csv={() => endingsCsv(detail)} table={() => endingsTable(detail)} busy={busy} />

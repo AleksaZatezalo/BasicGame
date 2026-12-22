@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { colorDomain, heatmapScene } from "../src/lab/heatmap.js";
 import { describeCell } from "../src/lab/model.js";
 import { THEME, textOn, viridis } from "../src/lab/palette.js";
-import { formatMetric } from "../src/lab/scale.js";
+import { formatMetric, textWidth } from "../src/lab/scale.js";
 import { sceneTexts, toSvgString, withHeading } from "../src/lab/svg.js";
 import { crossingsAlongRow, gainAt } from "../src/lab/boundary.js";
 import { NAMES_WITH_PREDATOR, makeSummary, withMeasured } from "./fixture.js";
@@ -11,6 +11,7 @@ import { CONCLUSION_WORDS, pathPoints, wellFormed } from "./xml.js";
 
 const summary = makeSummary(); // 3 x 3 cells, 4 seeds planned and 3 finished in each
 const complete = makeSummary({ seeds: 3, finished: 3, partial: 0 });
+const six = makeSummary({ seeds: 6, finished: 6, partial: 0 }); // from five seeds on, an interval is a bootstrap
 const groups = (scene) => scene.items.filter((i) => i.t === "g" && i.hit);
 const groupFor = (scene, key) => groups(scene).find((g) => g.hit.id === key);
 const textsOf = (g) => g.items.filter((i) => i.t === "text").map((i) => i.text);
@@ -59,7 +60,47 @@ test("each cell shows its value, its interval and how many seeds it is from", ()
   const cell = complete.cells.find((c) => c.killerGain === 0.5 && c.meanPartnership === 60);
   const texts = textsOf(groupFor(scene, "0.5:60"));
   const f = (x) => formatMetric(complete.metrics.tftShare, x);
-  assert.deepEqual(texts, [f(cell.metrics.tftShare.mean), `[${f(cell.metrics.tftShare.lo)}, ${f(cell.metrics.tftShare.hi)}]`, "3 seeds"]);
+  assert.deepEqual(texts, [f(cell.metrics.tftShare.mean), `min-max [${f(cell.metrics.tftShare.lo)}, ${f(cell.metrics.tftShare.hi)}]`, "3 seeds"], "three seeds: their range, and it says so");
+});
+
+test("a range says min-max in its cell where there is room, and is otherwise the same two numbers in brackets; a bootstrap interval is only the brackets", () => {
+  const f = (summary, x) => formatMetric(summary.metrics.tftShare, x);
+  const interval = (summary, key) => textsOf(groupFor(heatmapScene({ summary, metric: "tftShare" }).scene, key))[1];
+  const at = (summary) => summary.cells.find((c) => c.killerGain === 0.5 && c.meanPartnership === 60).metrics.tftShare;
+  assert.equal(interval(complete, "0.5:60"), `min-max [${f(complete, at(complete).lo)}, ${f(complete, at(complete).hi)}]`);
+  assert.equal(interval(six, "0.5:60"), `[${f(six, at(six).lo)}, ${f(six, at(six).hi)}]`, "no word: the heading and the label say what it is");
+  const alone = makeSummary({ seeds: 1, finished: 1, partial: 0 });
+  assert.equal(interval(alone, "0.5:60"), "one seed");
+
+  // six columns are 103 wide: "min-max [0.xxx, 0.xxx]" would not fit in them, and the brackets do
+  const narrow = makeSummary({ gains: [0, 0.2, 0.4, 0.6, 0.8, 1], lengths: [15, 60], seeds: 3, finished: 3, partial: 0 });
+  const { scene, cells } = heatmapScene({ summary: narrow, metric: "tftShare" });
+  const box = cells.find((c) => c.key === "0.4:60");
+  const value = narrow.cells.find((c) => c.killerGain === 0.4 && c.meanPartnership === 60).metrics.tftShare;
+  const brackets = `[${f(narrow, value.lo)}, ${f(narrow, value.hi)}]`;
+  assert.ok(textWidth(`min-max ${brackets}`, 10.5) + 12 > box.w && textWidth(brackets, 10.5) + 12 <= box.w, "the room is between the two");
+  assert.deepEqual(textsOf(groupFor(scene, "0.4:60")), [f(narrow, value.mean), brackets, "3 seeds"], "all three lines are kept, with the shorter interval");
+  assert.match(groupFor(scene, "0.4:60").hit.label, /min-max 0\.\d{3} to 0\.\d{3}/, "and the label, which has all the room it needs, says min-max");
+});
+
+test("the heading says what the brackets in the cells are, from the cells that have them: a bootstrap interval, the range, or both", () => {
+  const subtitle = (summary, metric = "tftShare") => heatmapScene({ summary, metric }).scene.heading.subtitle;
+  const unit = "share of the population. Each cell is the mean over the seeds that have finished";
+  assert.equal(subtitle(complete), `${unit}, with the range of the seeds (min-max), as fewer than 5 have finished.`);
+  assert.equal(subtitle(six), `${unit}, with a 95% bootstrap interval over seeds.`);
+  const mixed = structuredClone(six);
+  mixed.cells[0].metrics.tftShare = { ...mixed.cells[0].metrics.tftShare, n: 4, kind: "range" };
+  assert.equal(subtitle(mixed), `${unit}, with a 95% bootstrap interval over seeds where 5 or more have finished, and the range of the seeds (min-max) where fewer have.`);
+  const intervalText = (summary, key) => textsOf(groupFor(heatmapScene({ summary, metric: "tftShare" }).scene, key))[1];
+  assert.match(intervalText(mixed, `${mixed.cells[0].killerGain}:${mixed.cells[0].meanPartnership}`), /^min-max \[/);
+  assert.match(intervalText(mixed, `${mixed.cells[1].killerGain}:${mixed.cells[1].meanPartnership}`), /^\[/);
+  assert.equal(subtitle(makeSummary({ seeds: 1, finished: 1, partial: 0 })), `${unit}.`, "one seed has no interval to describe");
+  assert.equal(subtitle(makeSummary({ skip: () => true })), `${unit}.`, "and neither has a grid in which no seed has finished");
+  assert.equal(subtitle(complete, "giftRate"), "gifts delivered per player per minute. Each cell is the mean over the seeds that have finished, with the range of the seeds (min-max), as fewer than 5 have finished.", "the same for every metric");
+  const odd = structuredClone(complete);
+  odd.stats = { ...odd.stats, minBootstrapSeeds: 9 };
+  assert.match(subtitle(odd), /as fewer than 9 have finished\.$/, "and the number is the API's");
+  for (const s of [complete, six, mixed]) assert.ok(!CONCLUSION_WORDS.test(subtitle(s)));
 });
 
 test("a cell that is not complete is marked by hatching, a dashed outline and its count, never only by colour", () => {
@@ -111,7 +152,9 @@ test("every cell can be reached by keyboard and says everything its colour and t
     assert.equal(g.hit.label, describeCell(summary, cell, "tftShare"));
     assert.equal(g.title, g.hit.label, "and it is the tooltip as well");
   }
-  assert.match(groupFor(scene, "0.5:60").hit.label, /^Killer gain 0\.5, partnerships last 60 s: TFT share 0\.\d{3}, 95% interval 0\.\d{3} to 0\.\d{3}, from 3 of 4 seeds, not complete\. w minus its threshold \u22120\.\d{3}\.$/);
+  assert.match(groupFor(scene, "0.5:60").hit.label, /^Killer gain 0\.5, partnerships last 60 s: TFT share 0\.\d{3}, min-max 0\.\d{3} to 0\.\d{3}, from 3 of 4 seeds, not complete\. w minus its threshold \u22120\.\d{3}\.$/);
+  const enough = heatmapScene({ summary: six, metric: "tftShare" }).scene;
+  assert.match(groupFor(enough, "0.5:60").hit.label, /^Killer gain 0\.5, partnerships last 60 s: TFT share 0\.\d{3}, 95% bootstrap interval 0\.\d{3} to 0\.\d{3}, from 6 seeds\. w minus its threshold \u22120\.\d{3}\.$/);
 });
 
 test("the colour bar has the neutral baseline marked for a share, and none for a rate", () => {
@@ -359,7 +402,7 @@ test("the scene reads without conclusions, for every metric, and its file is wel
   }
   const { scene } = heatmapScene({ summary, metric: "tftShare" });
   assert.equal(scene.heading.title, "Reciprocity survival: mean TFT share over the last 2 of 8 generations");
-  assert.match(scene.heading.subtitle, /^share of the population\. Each cell is the mean over the seeds that have finished, with a 95% bootstrap interval over seeds\.$/);
+  assert.match(scene.heading.subtitle, /^share of the population\. Each cell is the mean over the seeds that have finished, with the range of the seeds \(min-max\), as fewer than 5 have finished\.$/);
   const titled = withHeading(scene);
   assert.ok(titled.height > scene.height);
   assert.equal(titled.items.at(-1).t, "g", "the chart itself is moved down as one group");

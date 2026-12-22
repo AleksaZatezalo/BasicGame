@@ -179,7 +179,7 @@ const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 function theoryFor(sweep, killerGain, meanPartnership, perSeedRows, options) {
   const rules = { benefit: sweep.rules.benefit, cost: sweep.rules.cost, killerGain };
   const key = cellKey(sweep, killerGain, meanPartnership);
-  const resample = (name) => ({ resamples: options.bootstrapResamples, confidence: options.confidence, rng: rngFor(`${key}|${name}`) });
+  const resample = (name) => ({ resamples: options.bootstrapResamples, confidence: options.confidence, minSeeds: options.minBootstrapSeeds, rng: rngFor(`${key}|${name}`) });
   const seeds = perSeedRows.map(sumRows);
   const pooled = continuationFrom(addSums(seeds));
   const needed = threshold({ ...rules, partnerMass: pooled.partnerMass });
@@ -196,7 +196,7 @@ function theoryFor(sweep, killerGain, meanPartnership, perSeedRows, options) {
 
 /**
  * Every cell of a sweep: how many of its seeds are planned, started and finished, and, from the finished ones, each headline
- * metric (mean over seeds, with a bootstrap interval over seeds) and the theory's w, M and threshold.
+ * metric (mean over seeds, with a bootstrap interval over seeds, or the range of the seeds where there are too few) and the theory's w, M and threshold.
  * Reciprocity survival is the `tftShare` metric: the mean TFT share over the last tailFraction of the generations.
  */
 export function sweepSummary(store, sweepRef, options = {}) {
@@ -226,7 +226,7 @@ export function sweepSummary(store, sweepRef, options = {}) {
       const metrics = {};
       for (const metric of Object.keys(METRICS)) {
         const values = seeds.map((r) => r[metric]).filter((v) => v !== null);
-        metrics[metric] = bootstrapMean(values, { resamples: opts.bootstrapResamples, confidence: opts.confidence, rng: rngFor(`${cellKey(sweep, killerGain, meanPartnership)}|${metric}`) });
+        metrics[metric] = bootstrapMean(values, { resamples: opts.bootstrapResamples, confidence: opts.confidence, minSeeds: opts.minBootstrapSeeds, rng: rngFor(`${cellKey(sweep, killerGain, meanPartnership)}|${metric}`) });
       }
       const rows = seeds.map((r) => partnerships.get(r.run) ?? []);
       cells.push({
@@ -248,7 +248,7 @@ export function sweepSummary(store, sweepRef, options = {}) {
     progress: progress(store, sweep.id, options),
     baseline: 1 / sweep.strategies.length,
     tailGenerations: tail,
-    stats: { tailFraction: opts.tailFraction, confidence: opts.confidence, resamples: opts.bootstrapResamples },
+    stats: { tailFraction: opts.tailFraction, confidence: opts.confidence, resamples: opts.bootstrapResamples, minBootstrapSeeds: opts.minBootstrapSeeds },
     boundary: { gainStep: opts.boundaryGainStep, rowSteps: opts.boundaryRowSteps }, // how fine the dashboard looks for the predicted boundary
     metrics: METRICS,
     cells,
@@ -272,7 +272,7 @@ export function cellDetail(store, sweepRef, killerGain, meanPartnership, options
   if (runs.length === 0) return null;
   const finished = runs.filter((r) => r.completed >= r.generations);
   const key = cellKey(sweep, killerGain, meanPartnership);
-  const resample = (name, n = opts.bootstrapResamples) => ({ resamples: n, confidence: opts.confidence, rng: rngFor(`${key}|${name}`) });
+  const resample = (name, n = opts.bootstrapResamples) => ({ resamples: n, confidence: opts.confidence, minSeeds: opts.minBootstrapSeeds, rng: rngFor(`${key}|${name}`) });
   const minutes = sweep.generationSeconds / 60;
   const K = sweep.strategies.length;
 
@@ -304,7 +304,7 @@ export function cellDetail(store, sweepRef, killerGain, meanPartnership, options
         if (e) values.push(valueOf(e));
       }
       const b = bootstrapMean(values.filter((v) => v !== null), resample(`${label}|${g}`, opts.bandResamples));
-      series.push({ generation: g, ...(b ?? { mean: null, lo: null, hi: null, n: 0 }) });
+      series.push({ generation: g, ...(b ?? { mean: null, lo: null, hi: null, n: 0, kind: null }) });
     }
     return series;
   };
@@ -387,7 +387,7 @@ export function cellDetail(store, sweepRef, killerGain, meanPartnership, options
     cell: { killerGain, meanPartnership },
     baseline: 1 / K,
     tailGenerations: tailLength(sweep.generations, opts.tailFraction),
-    stats: { tailFraction: opts.tailFraction, confidence: opts.confidence, resamples: opts.bootstrapResamples },
+    stats: { tailFraction: opts.tailFraction, confidence: opts.confidence, resamples: opts.bootstrapResamples, minBootstrapSeeds: opts.minBootstrapSeeds },
     seeds: runs.map((r) => ({ seed: r.seed, completed: r.completed, generations: r.generations, done: r.completed >= r.generations })),
     shares,
     giftShare,

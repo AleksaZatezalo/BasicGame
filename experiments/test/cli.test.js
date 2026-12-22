@@ -5,6 +5,8 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { EXPERIMENT } from "@arena/shared";
+import { LabStore } from "../src/store.js";
 
 const CLI = new URL("../src/cli.js", import.meta.url).pathname;
 const exec = (args, env = {}) =>
@@ -64,7 +66,7 @@ test("a sweep runs, can be asked about while it is stored, and asking it to run 
 
   const csv = (await exec(["report", "--db", db, "--format", "csv"])).stdout.trim().split("\n");
   assert.equal(csv.length, 5);
-  assert.match(csv[0], /^killerGain,meanPartnership,seedsDone,seedsPlanned,tftShare,tftShareLo,tftShareHi/);
+  assert.match(csv[0], /^killerGain,meanPartnership,seedsDone,seedsPlanned,interval,tftShare,tftShareLo,tftShareHi/);
 
   const again = await exec(["sweep", "--preset", "smoke", "--seeds", "1", "--generations", "1", "--db", db]);
   assert.equal(again.code, 0);
@@ -106,4 +108,93 @@ test("a sweep will not start while another holds the results file, takes the fil
   const failing = await exec(["sweep", "--preset", "smoke", "--seeds", "2", "--generations", "1", "--db", locked]);
   assert.equal(failing.code, 2, "a sweep that cannot continue says so");
   assert.equal(fs.existsSync(`${locked}.lock`), false, "and lets the lock go then too");
+});
+
+// ---- what an interval is called ------------------------------------------------------------------------
+
+const NAMES = Object.keys(EXPERIMENT.strategies);
+
+// A sweep of made-up numbers with 5 seeds planned in each cell, for the words of the report. `finished` says how many seeds of each
+// cell ("gain|length") have stored both their generations. Each seed's TFT share is different, so that a range has some width.
+function madeUpSweep(store, name, finished) {
+  const cells = Object.keys(finished).map((key) => key.split("|").map(Number));
+  const config = {
+    axes: { killerGain: [...new Set(cells.map(([g]) => g))], meanPartnershipSeconds: [...new Set(cells.map(([, l]) => l))] },
+    seeds: 5,
+    generations: 2,
+    engine: { eject: { giftBenefit: 24, giftCost: 12 } },
+    experiment: { strategies: NAMES.map((n) => ({ name: n })), population: 100, generationSeconds: 300, timeoutSeconds: 30 },
+  };
+  const id = store.createSweep({ name, preset: null, config, git: { commit: "c0ffee", dirty: false } });
+  store.ensureRuns(id, cells.flatMap(([g, l]) => [1, 2, 3, 4, 5].map((seed) => ({ killerGain: g, meanPartnership: l, seed, generations: 2, config: {}, labels: [0] }))), "c0ffee");
+  for (const run of store.pendingRuns(id)) {
+    if (run.seed > finished[`${run.killerGain}|${run.meanPartnership}`]) continue;
+    const tft = 14 + 2 * run.seed;
+    const rest = 100 - tft;
+    for (let g = 0; g < 2; g++) {
+      const strategies = NAMES.map((n, k) => ({
+        count: n === "TFT" ? tft : Math.floor(rest / (NAMES.length - 1)) + (k === 0 ? rest % (NAMES.length - 1) : 0),
+        fitness: 100 + k,
+        deaths: 0,
+        kills: 0,
+        betrayals: 0,
+        giftsGiven: 10,
+        giftsRepaid: 5,
+        ejects: 10,
+        foodIncome: 100,
+        giftIncome: 50,
+        killIncome: 0,
+      }));
+      store.recordGeneration(run.id, g, { strategies, partnerships: [{ reason: "separation", betrayer: 0, n: 4, durSum: 100, exchSum: 12, massSum: 2400, massN: 12 }], separations: 1, ms: 1 }, [0]);
+    }
+  }
+}
+
+test("a report says what its brackets are: a 95% bootstrap interval from five seeds, the range of the seeds, min-max, below that, and both where a sweep has both", async () => {
+  const file = path.join(dir, "words.db");
+  const store = new LabStore(file);
+  madeUpSweep(store, "five", { "0|60": 5, "1|60": 5 });
+  madeUpSweep(store, "three", { "0|60": 3, "1|60": 3 });
+  madeUpSweep(store, "mixed", { "0|60": 5, "1|60": 3 });
+  madeUpSweep(store, "single", { "0|60": 1, "1|60": 1 });
+  store.close();
+  const report = async (name, ...more) => (await exec(["report", "--db", file, "--name", name, ...more])).stdout;
+
+  const five = await report("five");
+  assert.match(five, /generations, with a 95% bootstrap interval over seeds; neutral baseline/);
+  assert.doesNotMatch(five, /min-max/);
+  const dataRows = (text) => text.split("\n").filter((l) => /^\d/.test(l));
+  assert.equal(dataRows(five).length, 2);
+  assert.ok(dataRows(five).every((row) => / 95% bootstrap interval /.test(row)), "and each row says so");
+
+  const three = await report("three");
+  assert.match(three, /generations, with the range of the seeds \(min-max\), as fewer than 5 seeds have finished; neutral baseline/);
+  assert.doesNotMatch(three, /bootstrap/);
+  assert.equal(dataRows(three).length, 2);
+  assert.ok(dataRows(three).every((row) => / min-max /.test(row)));
+
+  const mixed = await report("mixed");
+  assert.match(mixed, /with a 95% bootstrap interval over seeds where 5 or more seeds have finished and the range of the seeds \(min-max\) where fewer have; neutral baseline/);
+  const rows = dataRows(mixed);
+  assert.equal(rows.length, 2);
+  assert.match(rows[0], /5\/5.* 95% bootstrap interval /);
+  assert.match(rows[1], /3\/5.* min-max /);
+  assert.doesNotMatch(rows[0], /min-max/);
+  assert.doesNotMatch(rows[1], /bootstrap/);
+
+  const single = await report("single");
+  assert.match(single, /generations; neutral baseline/, "one seed has no interval to describe");
+  assert.doesNotMatch(single, /bootstrap|min-max/);
+
+  const cells = JSON.parse(await report("mixed", "--format", "json")).cells;
+  assert.deepEqual(cells.map((c) => c.interval), ["bootstrap", "range"]);
+  assert.deepEqual(JSON.parse(await report("single", "--format", "json")).cells.map((c) => c.interval), [null, null]);
+  const three3 = JSON.parse(await report("three", "--format", "json")).cells[0];
+  assert.ok(three3.tftShareLo < three3.tftShare && three3.tftShare < three3.tftShareHi);
+  assert.equal(three3.tftShareLo, Math.min(...[1, 2, 3].map((seed) => (14 + 2 * seed) / 100)), "the smallest of the three seeds");
+  assert.equal(three3.tftShareHi, Math.max(...[1, 2, 3].map((seed) => (14 + 2 * seed) / 100)), "and the largest");
+  const csv = (await report("mixed", "--format", "csv")).trim().split("\n");
+  const column = csv[0].split(",").indexOf("interval");
+  assert.ok(column > 0);
+  assert.deepEqual(csv.slice(1).map((line) => line.split(",")[column]), ["bootstrap", "range"]);
 });

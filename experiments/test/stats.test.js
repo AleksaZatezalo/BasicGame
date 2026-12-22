@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mulberry32 } from "@arena/engine";
+import { EXPERIMENT } from "@arena/shared";
 import { bootstrapMean, bootstrapStatistic, mean, quantile, rngFor } from "../src/stats.js";
 import { addSums, continuationFrom, estimateContinuation, margin, sumRows, threshold } from "../src/theory.js";
 
-const options = (key, over = {}) => ({ resamples: 1000, confidence: 0.95, rng: rngFor(key), ...over });
+const options = (key, over = {}) => ({ resamples: 1000, confidence: 0.95, minSeeds: EXPERIMENT.stats.minBootstrapSeeds, rng: rngFor(key), ...over });
+// A generator that must not be asked for anything: a range is the values themselves, and nothing is resampled.
+const unused = () => assert.fail("a range does not resample");
 
 // A normal variate (Box-Muller) from a plain generator.
 const normal = (rng) => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
@@ -34,6 +37,7 @@ test("the bootstrap of a mean is the mean with an interval around it, the same o
   const b = bootstrapMean(values, options("x"));
   assert.deepEqual(a, b);
   assert.equal(a.n, 8);
+  assert.equal(a.kind, "bootstrap");
   assert.ok(Math.abs(a.mean - mean(values)) < 1e-12);
   assert.ok(a.lo < a.mean && a.mean < a.hi);
   assert.ok(a.lo >= Math.min(...values) && a.hi <= Math.max(...values));
@@ -41,9 +45,43 @@ test("the bootstrap of a mean is the mean with an interval around it, the same o
 
 test("the bootstrap handles no values, one value, and values that do not vary", () => {
   assert.equal(bootstrapMean([], options("x")), null);
-  assert.deepEqual(bootstrapMean([0.3], options("x")), { mean: 0.3, lo: 0.3, hi: 0.3, n: 1 });
+  assert.deepEqual(bootstrapMean([0.3], options("x")), { mean: 0.3, lo: 0.3, hi: 0.3, n: 1, kind: "range" });
   const same = bootstrapMean([0.25, 0.25, 0.25], options("x"));
-  assert.deepEqual(same, { mean: 0.25, lo: 0.25, hi: 0.25, n: 3 });
+  assert.deepEqual(same, { mean: 0.25, lo: 0.25, hi: 0.25, n: 3, kind: "range" });
+  const six = bootstrapMean([0.25, 0.25, 0.25, 0.25, 0.25, 0.25], options("x"));
+  assert.deepEqual(six, { mean: 0.25, lo: 0.25, hi: 0.25, n: 6, kind: "bootstrap" });
+});
+
+test("the least number of seeds for a bootstrap is a setting, 5 in the experiment", () => {
+  assert.equal(EXPERIMENT.stats.minBootstrapSeeds, 5);
+});
+
+test("with fewer seeds than that the interval is the range of the seeds, the smallest and the largest, and says so", () => {
+  for (const values of [[0.2, 0.5], [0.2, 0.5, 0.35], [0.5, 0.2, 0.35, 0.3]]) {
+    const r = bootstrapMean(values, options("x", { rng: unused }));
+    assert.deepEqual(r, { mean: mean(values), lo: 0.2, hi: 0.5, n: values.length, kind: "range" }, `${values.length} values`);
+  }
+  // and not an interval that merely looks like one: a bootstrap of the same four values is narrower than their range
+  const four = [0.1, 0.3, 0.5, 0.9];
+  const boot = bootstrapMean(four, options("x", { minSeeds: 2 }));
+  assert.equal(boot.kind, "bootstrap");
+  assert.ok(boot.lo > 0.1 && boot.hi < 0.9, `${boot.lo} to ${boot.hi}`);
+  assert.deepEqual(bootstrapMean(four, options("x", { rng: unused })), { mean: 0.45, lo: 0.1, hi: 0.9, n: 4, kind: "range" });
+});
+
+test("the bootstrap starts at exactly minSeeds seeds, whatever that is", () => {
+  const at = (n, minSeeds) => bootstrapMean(Array.from({ length: n }, (_, i) => i / 10), options(`at${n}`, { minSeeds, resamples: 200 })).kind;
+  assert.deepEqual([3, 4, 5, 6].map((n) => at(n, 5)), ["range", "range", "bootstrap", "bootstrap"]);
+  assert.deepEqual([1, 2, 3, 4].map((n) => at(n, 3)), ["range", "range", "bootstrap", "bootstrap"]);
+  assert.deepEqual([1, 2, 3].map((n) => at(n, 1)), ["range", "bootstrap", "bootstrap"], "one value has no spread to resample, however little is asked for");
+});
+
+test("minSeeds has to be given, and be a whole number of at least one: it is never assumed", () => {
+  for (const bad of [undefined, 0, -1, 2.5, "5", null, NaN]) {
+    assert.throws(() => bootstrapMean([0.1, 0.2], { resamples: 10, confidence: 0.95, rng: rngFor("x"), minSeeds: bad }), RangeError, `bootstrapMean, minSeeds ${bad}`);
+    assert.throws(() => bootstrapStatistic([{}], () => 1, { resamples: 10, confidence: 0.95, rng: rngFor("x"), minSeeds: bad }), RangeError, `bootstrapStatistic, minSeeds ${bad}`);
+  }
+  assert.throws(() => bootstrapMean([0.1], { resamples: 10, confidence: 0.95, rng: rngFor("x") }), /minSeeds/);
 });
 
 test("the interval narrows like one over the square root of the number of seeds", () => {
@@ -90,10 +128,30 @@ test("the bootstrap of a statistic resamples whole items and ignores resamples w
   assert.ok(Math.abs(r.value - 11 / 16) < 1e-12, "the value is the statistic of all the items, pooled");
   assert.ok(r.lo <= r.value && r.value <= r.hi);
   assert.equal(r.n, 5);
+  assert.equal(r.kind, "bootstrap");
   assert.deepEqual(bootstrapStatistic(items, ratio, options("ratio")), r);
   assert.equal(bootstrapStatistic([], ratio, options("ratio")), null);
-  assert.deepEqual(bootstrapStatistic([{ num: 1, den: 2 }], ratio, options("ratio")), { value: 0.5, lo: 0.5, hi: 0.5, n: 1 });
-  assert.deepEqual(bootstrapStatistic([{ num: 0, den: 0 }], ratio, options("ratio")), { value: null, lo: null, hi: null, n: 1 }, "undefined stays undefined");
+  assert.deepEqual(bootstrapStatistic([{ num: 1, den: 2 }], ratio, options("ratio")), { value: 0.5, lo: 0.5, hi: 0.5, n: 1, kind: "range" });
+  assert.deepEqual(bootstrapStatistic([{ num: 0, den: 0 }], ratio, options("ratio")), { value: null, lo: null, hi: null, n: 1, kind: "range" }, "undefined stays undefined");
+});
+
+test("a statistic of fewer seeds than minSeeds has the range of the statistic taken seed by seed, and the pooled value", () => {
+  const ratio = (xs) => {
+    const den = xs.reduce((s, x) => s + x.den, 0);
+    return den > 0 ? xs.reduce((s, x) => s + x.num, 0) / den : null;
+  };
+  const items = [{ num: 3, den: 4 }, { num: 1, den: 4 }, { num: 0, den: 0 }, { num: 2, den: 3 }];
+  const r = bootstrapStatistic(items, ratio, options("ratio", { rng: unused }));
+  assert.equal(r.kind, "range");
+  assert.equal(r.n, 4);
+  assert.ok(Math.abs(r.value - 6 / 11) < 1e-12, "the value is still the pooled one");
+  assert.deepEqual([r.lo, r.hi], [0.25, 0.75], "the smallest and the largest of 3/4, 1/4 and 2/3, the seed with nothing in it left out");
+  assert.ok(r.lo <= r.value && r.value <= r.hi, "and a pooled ratio is a weighted mean of the seeds' ratios, so it is between them");
+  const none = bootstrapStatistic([{ num: 0, den: 0 }, { num: 0, den: 0 }], ratio, options("ratio", { rng: unused }));
+  assert.deepEqual(none, { value: null, lo: null, hi: null, n: 2, kind: "range" });
+  // the same items from the bootstrap's side of the line
+  const boot = bootstrapStatistic(items, ratio, options("ratio", { minSeeds: 4, resamples: 200 }));
+  assert.equal(boot.kind, "bootstrap");
 });
 
 // ---- theory --------------------------------------------------------------------------------------

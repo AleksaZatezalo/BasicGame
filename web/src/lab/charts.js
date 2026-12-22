@@ -2,7 +2,7 @@
 // how long they lasted against how long they were set to, and where the players' mass came from. Like the heatmap they
 // show numbers and say what they are; they draw no conclusion.
 
-import { lengthRows } from "./model.js";
+import { intervalClause, intervalKinds, lengthRows } from "./model.js";
 import { ENDING_COLORS, INCOME_COLORS, THEME, strategyColor, textOn } from "./palette.js";
 import { formatPercent, formatSeconds, formatValue, niceCeil, niceTicks, scaleLinear, wholeTicks, wrapText } from "./scale.js";
 import { circle, line, path, polyline, rect, text } from "./svg.js";
@@ -138,10 +138,13 @@ export function shareSeries(detail) {
   }));
 }
 
+/** What the band of a chart of seeds is, for its subtitle: from the kinds of interval among the points drawn, or null where no point has one. */
+const bandWords = (detail, points) => intervalClause(intervalKinds(points), detail.stats, { reached: "reached the generation", article: false });
+
 export function sharesScene({ detail, idPrefix = "shares" }) {
   const generations = detail.sweep.generations;
-  const confidence = Math.round(detail.stats.confidence * 100);
   const names = detail.sweep.strategies.join(", ");
+  const band = bandWords(detail, detail.shares.flatMap((s) => s.series));
   return lineChartScene({
     idPrefix,
     series: shareSeries(detail),
@@ -153,16 +156,16 @@ export function sharesScene({ detail, idPrefix = "shares" }) {
     tail: { from: generations - detail.tailGenerations, label: `last ${detail.tailGenerations} generations: the headline number is their mean` },
     heading: {
       title: "Strategy shares over the generations",
-      subtitle: `Thick line: mean over seeds. Band: ${confidence}% bootstrap interval over seeds. Faint lines: single seeds. Seeds that have not reached a generation are not in it.`,
+      subtitle: `Thick line: mean over seeds. ${band ? `Band: ${band}. ` : ""}Faint lines: single seeds. Seeds that have not reached a generation are not in it.`,
     },
-    desc: `Lines for ${names}: the share of the population each has in every generation, from 0 to 1, with the mean over seeds, an interval and each seed on its own.`,
+    desc: `Lines for ${names}: the share of the population each has in every generation, from 0 to 1, with the mean over seeds, ${band ? `a band (${band}), ` : ""}and each seed on its own.`,
   });
 }
 
 /** Gift income as a share of everything the players took in, generation by generation. */
 export function giftShareScene({ detail, idPrefix = "gifts" }) {
   const generations = detail.sweep.generations;
-  const confidence = Math.round(detail.stats.confidence * 100);
+  const band = bandWords(detail, detail.giftShare);
   return lineChartScene({
     idPrefix,
     series: [{ name: "gifts", color: INCOME_COLORS.gift, mean: detail.giftShare.map((p) => ({ x: p.generation, y: p.mean, lo: p.lo, hi: p.hi })), seeds: [] }],
@@ -175,9 +178,9 @@ export function giftShareScene({ detail, idPrefix = "gifts" }) {
     height: 260,
     heading: {
       title: "Gift income as a share of all income",
-      subtitle: `Mass received as gifts over all mass taken in (foraging, gifts, kills), for the whole population. Line: mean over seeds. Band: ${confidence}% bootstrap interval over seeds.`,
+      subtitle: `Mass received as gifts over all mass taken in (foraging, gifts, kills), for the whole population. Line: mean over seeds.${band ? ` Band: ${band}.` : ""}`,
     },
-    desc: "A line of the share of all income that came from gifts, for each generation, from 0 to 1, with an interval.",
+    desc: `A line of the share of all income that came from gifts, for each generation, from 0 to 1${band ? `, with a band (${band})` : ""}.`,
   });
 }
 

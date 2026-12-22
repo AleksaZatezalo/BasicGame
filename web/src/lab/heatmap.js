@@ -11,7 +11,7 @@
 
 import { boundaryOf } from "./boundary.js";
 import { alongCentres, assignLanes, axisLayout } from "./grid.js";
-import { cellMargin, cellStatus, cellValue, describeCell, keyOf, seedsText } from "./model.js";
+import { RANGE_NAME, cellMargin, cellStatus, cellValue, describeCell, intervalClause, intervalKinds, keyOf, seedsText } from "./model.js";
 import { THEME, textOn, viridis } from "./palette.js";
 import { clamp, formatMetric, formatSeconds, formatSigned, formatValue, niceCeil, niceTicks, textWidth, wrapText } from "./scale.js";
 import { circle, group, hatch, line, path, polyline, rect, text } from "./svg.js";
@@ -139,7 +139,7 @@ export function heatmapScene({ summary, metric, showBoundary = false, opened = [
   const { gains, lengths, cols, rows, left, top, gridW, gridH, across, up, rectAt } = layout;
   const domain = colorDomain(info, summary.cells, metric);
   const norm = (v) => (domain.hi > domain.lo ? clamp((v - domain.lo) / (domain.hi - domain.lo), 0, 1) : 0);
-  const confidence = Math.round((summary.stats?.confidence ?? 0.95) * 100);
+  const intervals = intervalClause(intervalKinds(summary.cells.map((c) => cellValue(c, metric))), summary.stats);
 
   const hatchId = `${idPrefix}-hatch`;
   const items = [];
@@ -149,7 +149,7 @@ export function heatmapScene({ summary, metric, showBoundary = false, opened = [
       metric === "tftShare"
         ? `${name}: mean TFT share over the last ${summary.tailGenerations} of ${sweep.generations} generations`
         : `${info.label}: mean over the last ${summary.tailGenerations} of ${sweep.generations} generations`,
-    subtitle: `${info.unit}. Each cell is the mean over the seeds that have finished, with a ${confidence}% bootstrap interval over seeds.`,
+    subtitle: `${info.unit}. Each cell is the mean over the seeds that have finished${intervals ? `, with ${intervals}` : ""}.`,
   };
 
   // ---- cells
@@ -182,9 +182,13 @@ export function heatmapScene({ summary, metric, showBoundary = false, opened = [
       const over = [rect(x, y, w, h, { fill: "#000000", opacity: 0 })]; // takes the clicks, and is the focus ring's box
       if (value) {
         const margin = cell ? cellMargin(cell) : null;
+        // a range says so where there is room, and is otherwise the same two numbers in brackets, which the heading and the label explain
+        const brackets = `[${formatMetric(info, value.lo)}, ${formatMetric(info, value.hi)}]`;
+        const named = `${RANGE_NAME} ${brackets}`;
+        const interval = value.n <= 1 ? "one seed" : value.kind === "range" && textWidth(named, 10.5) + 2 * PAD <= w ? named : brackets;
         const lines = [
           { text: formatMetric(info, value.mean), size: 17, weight: 700, dy: 26 },
-          { text: value.n > 1 ? `[${formatMetric(info, value.lo)}, ${formatMetric(info, value.hi)}]` : "one seed", size: 10.5, dy: 43 },
+          { text: interval, size: 10.5, dy: 43 },
           { text: seedsText(cell), size: 10.5, dy: 58, italic: status !== "complete" },
           ...(showBoundary && margin !== null ? [{ text: `margin ${formatSigned(margin, 2)}`, size: 10, dy: 73 }] : []),
         ];

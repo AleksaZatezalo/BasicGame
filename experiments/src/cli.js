@@ -47,6 +47,27 @@ const list = (text) => text.split(",").map((s) => (s.trim().toLowerCase() === "i
 
 const fmt = (x, digits = 3) => (x === null || x === undefined ? "–" : Number.isFinite(x) ? x.toFixed(digits) : String(x));
 const interval = (m, digits = 3) => (m ? `${fmt(m.mean ?? m.value, digits)} [${fmt(m.lo, digits)}, ${fmt(m.hi, digits)}]` : "–");
+
+// What the [lo, hi] of a number is: a bootstrap interval, or, from fewer seeds than EXPERIMENT.stats.minBootstrapSeeds, the range of the
+// seeds themselves ("min-max"). A number from one seed has no interval.
+const intervalWord = (kind, confidence) => (kind === null ? "–" : kind === "range" ? "min-max" : kind === "bootstrap" ? `${Math.round(confidence * 100)}% bootstrap interval` : kind);
+const intervalsOf = (cell) => [...Object.values(cell.metrics), cell.theory?.w, cell.theory?.margin].filter((v) => v && v.n > 1 && v.lo !== null && v.hi !== null);
+/** The one kind of interval a cell's numbers have ("mixed" if they ever differ), or null if it has none. */
+function intervalKind(cell) {
+  const kinds = new Set(intervalsOf(cell).map((v) => v.kind));
+  return kinds.size === 0 ? null : kinds.size === 1 ? [...kinds][0] : "mixed";
+}
+/** The clause for the report's heading that says what the intervals of its cells are. */
+function intervalClause(summary) {
+  const kinds = new Set(summary.cells.map(intervalKind));
+  const { confidence, minBootstrapSeeds: least } = summary.stats;
+  const bootstrap = `a ${Math.round(confidence * 100)}% bootstrap interval over seeds`;
+  const range = "the range of the seeds (min-max)";
+  if (kinds.has("mixed") || (kinds.has("bootstrap") && kinds.has("range"))) return `, with ${bootstrap} where ${least} or more seeds have finished and ${range} where fewer have`;
+  if (kinds.has("bootstrap")) return `, with ${bootstrap}`;
+  if (kinds.has("range")) return `, with ${range}, as fewer than ${least} seeds have finished`;
+  return "";
+}
 const duration = (seconds) => {
   if (seconds === null || !Number.isFinite(seconds)) return "–";
   if (seconds < 90) return `${seconds.toFixed(0)} s`;
@@ -157,6 +178,7 @@ function report(flags) {
     meanPartnership: c.meanPartnership,
     seedsDone: c.seedsDone,
     seedsPlanned: c.seedsPlanned,
+    interval: intervalKind(c),
     ...Object.fromEntries(Object.keys(METRICS).flatMap((m) => [[`${m}`, c.metrics[m]?.mean ?? null], [`${m}Lo`, c.metrics[m]?.lo ?? null], [`${m}Hi`, c.metrics[m]?.hi ?? null]])),
     w: c.theory?.w?.value ?? null,
     wLo: c.theory?.w?.lo ?? null,
@@ -173,13 +195,14 @@ function report(flags) {
     for (const r of rows) console.log(Object.values(r).map((v) => (v === null ? "" : v)).join(","));
   } else {
     console.log(`${sweep.name}: ${sweep.axes.killerGain.length} x ${sweep.axes.meanPartnershipSeconds.length} cells, ${sweep.seeds} seeds, ${sweep.generations} generations, ${sweep.population} players, commit ${sweep.gitCommit.slice(0, 10)}${sweep.gitDirty ? "+" : ""}`);
-    console.log(`reciprocity survival = mean TFT share over the last ${summary.tailGenerations} of ${sweep.generations} generations, with a ${EXPERIMENT.stats.confidence * 100}% bootstrap interval over seeds; neutral baseline ${fmt(summary.baseline)}`);
+    console.log(`reciprocity survival = mean TFT share over the last ${summary.tailGenerations} of ${sweep.generations} generations${intervalClause(summary)}; neutral baseline ${fmt(summary.baseline)}`);
     console.log(
       table(summary.cells, [
         { head: "killerGain", get: (c) => c.killerGain },
         { head: "meanPartnership", get: (c) => c.meanPartnership },
         { head: "seeds", get: (c) => `${c.seedsDone}/${c.seedsPlanned}` },
         { head: "TFT share (survival)", get: (c) => interval(c.metrics.tftShare) },
+        { head: "[lo, hi] is", get: (c) => intervalWord(intervalKind(c), summary.stats.confidence) },
         { head: "BETRAYER", get: (c) => fmt(c.metrics.betrayerShare?.mean) },
         { head: "gifts/player/min", get: (c) => fmt(c.metrics.giftRate?.mean) },
         { head: "betrayals/player/min", get: (c) => fmt(c.metrics.betrayalRate?.mean, 4) },

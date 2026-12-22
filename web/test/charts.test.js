@@ -145,7 +145,34 @@ test("the strategy shares chart has a line for each strategy in its colour, from
   assert.ok(texts(scene).some((t) => t.text === "generation (0 is the starting population)"));
   assert.ok(texts(scene).some((t) => t.text === "share of the population" && t.rotate === -90));
   for (const s of detail.shares) assert.ok(texts(scene).some((t) => t.text.startsWith(`${s.name} `) && t.fill === STRATEGY_COLORS[s.name]), `${s.name} is named`);
-  assert.match(scene.heading.subtitle, /95% bootstrap interval over seeds/);
+  assert.equal(scene.heading.subtitle, "Thick line: mean over seeds. Band: range of the seeds (min-max), as fewer than 5 have reached the generation. Faint lines: single seeds. Seeds that have not reached a generation are not in it.");
+  assert.doesNotMatch(scene.heading.subtitle, /bootstrap/, "four seeds are too few to be called a bootstrap interval");
+});
+
+test("the band is named for what it is, from the intervals on the chart: a bootstrap interval, the range of the seeds, or both, or nothing for one seed", () => {
+  const enough = makeDetail(0.5, 60, { seeds: 6, finished: 6, partial: 0 });
+  assert.equal(sharesScene({ detail: enough }).heading.subtitle, "Thick line: mean over seeds. Band: 95% bootstrap interval over seeds. Faint lines: single seeds. Seeds that have not reached a generation are not in it.");
+  assert.match(giftShareScene({ detail: enough }).heading.subtitle, / Line: mean over seeds\. Band: 95% bootstrap interval over seeds\.$/);
+
+  // four seeds finished and a fifth three generations in: five have reached the first three generations, four the rest
+  const both = makeDetail(0.5, 60, { seeds: 6, finished: 4, partial: 3 });
+  assert.equal(sharesScene({ detail: both }).heading.subtitle, "Thick line: mean over seeds. Band: 95% bootstrap interval over seeds where 5 or more have reached the generation, and the range of the seeds (min-max) where fewer have. Faint lines: single seeds. Seeds that have not reached a generation are not in it.");
+  assert.match(giftShareScene({ detail: both }).heading.subtitle, /Band: 95% bootstrap interval over seeds where 5 or more have reached the generation, and the range of the seeds \(min-max\) where fewer have\.$/);
+
+  const alone = makeDetail(0.5, 60, { seeds: 1, finished: 1, partial: 0 });
+  assert.equal(sharesScene({ detail: alone }).heading.subtitle, "Thick line: mean over seeds. Faint lines: single seeds. Seeds that have not reached a generation are not in it.", "one seed has no band to describe");
+  assert.doesNotMatch(giftShareScene({ detail: alone }).heading.subtitle, /Band/);
+
+  assert.match(sharesScene({ detail: enough }).desc, /with the mean over seeds, a band \(95% bootstrap interval over seeds\), and each seed on its own\.$/, "the description for anyone who cannot see the chart says what the band is too");
+  assert.match(sharesScene({ detail }).desc, /a band \(range of the seeds \(min-max\), as fewer than 5 have reached the generation\), and each seed/);
+  assert.match(giftShareScene({ detail: both }).desc, /, with a band \(95% bootstrap interval over seeds where 5 or more have reached the generation, and the range of the seeds \(min-max\) where fewer have\)\.$/);
+  assert.doesNotMatch(sharesScene({ detail: alone }).desc, /band/);
+  assert.doesNotMatch(giftShareScene({ detail: alone }).desc, /band/);
+
+  const odd = structuredClone(detail);
+  odd.stats.minBootstrapSeeds = 9;
+  assert.match(sharesScene({ detail: odd }).heading.subtitle, /as fewer than 9 have reached the generation/, "the number is the API's");
+  for (const d of [enough, both, alone, odd]) for (const scene of [sharesScene({ detail: d }), giftShareScene({ detail: d })]) assert.ok(!CONCLUSION_WORDS.test(scene.heading.subtitle));
 });
 
 test("the shares chart's axes run from 0 to 1 and from the first generation to the last, and its baseline is the detail's", () => {

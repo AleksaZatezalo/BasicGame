@@ -127,10 +127,11 @@ test("a sweep's summary is the aggregate module's, found by number or by name", 
     assert.equal(byId.data.baseline, 0.25);
     assert.deepEqual(Object.keys(byId.data.metrics), ["tftShare", "betrayerShare", "giftRate", "betrayalRate", "meanFitness"]);
     assert.equal(byId.data.sweep.config.axes.meanPartnershipSeconds[1], "never", "and so is the config it carries");
-    assert.deepEqual(byId.data.stats, { tailFraction: 0.25, confidence: 0.95, resamples: 2000 });
+    assert.deepEqual(byId.data.stats, { tailFraction: 0.25, confidence: 0.95, resamples: 2000, minBootstrapSeeds: 5 });
     const unfinished = byId.data.cells.every((c) => c.seedsDone === 2 && c.seedsPlanned === 3 && c.seedsStarted === 3 && c.complete === false);
     assert.ok(unfinished, "cells say how many seeds they have and that they are not complete");
     assert.equal(byId.data.cells[0].metrics.tftShare.n, 2);
+    assert.equal(byId.data.cells[0].metrics.tftShare.kind, "range", "two seeds: the range of the seeds, which the page calls min-max");
   });
 });
 
