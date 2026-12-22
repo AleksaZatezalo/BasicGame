@@ -68,6 +68,15 @@ test("legitimate strategies work and produce the expected results", async () => 
   }
 });
 
+test("spare takes the owner ids a strategy was shown, exactly as they were", async () => {
+  const blob = (owner, mass) => ({ owner, x: 1600, y: 1500, mass, vx: 0, vy: 0 });
+  const v = view({ blobs: [blob("o1abcde", 10), blob("o2fghij", 500), blob("o3klmno", 12)] });
+  const source = 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"move": 0.5, "spare": [b.owner for b in view.blobs if b.mass < 100]}\n';
+  const r = await runOk(pool, source, { v });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.action, { move: 0.5, spare: ["o1abcde", "o3klmno"] });
+});
+
 test("check reports the name, timing, action and print output", async () => {
   const res = await checkOk(pool, 'NAME = "Reporter"\ndef tick(view, mem, rng):\n    print("hi", view.me.mass)\n    return {"eject": 0.5}\n');
   assert.equal(res.ok, true);

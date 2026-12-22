@@ -107,6 +107,10 @@ export const faulting = [
   fault("returning nan", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"move": float("nan")}\n', "finite angle"),
   fault("returning a bool", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"move": True}\n', "finite angle"),
   fault("returning a string angle", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"move": "1.0"}\n', "finite angle"),
+  fault("spare that is not a list", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"spare": "abc"}\n', "spare must be a list of owner ids"),
+  fault("spare with a number in it", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"spare": ["abc", 5]}\n', "spare must be a list of owner ids"),
+  fault("spare with an angle", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"spare": 1.0}\n', "spare must be a list of owner ids"),
+  fault("spare naming more owners than a view holds", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"spare": ["x"] * 101}\n', "spare may name at most 100 owners, not 101"),
   fault("mem over 8 KB", strat('mem["big"] = "x" * 9000'), "mem is larger than 8192 bytes"),
   fault("mem that isn't JSON", strat('mem["s"] = {1, 2}'), "mem must hold only JSON values"),
   fault("mem with nan", strat('mem["n"] = float("nan")'), "mem must hold only JSON values"),
@@ -175,6 +179,10 @@ export const working = [
   ok("returning None keeps the last move", 'NAME = "t"\ndef tick(view, mem, rng):\n    return None\n', { action: null }),
   ok("returns only the actions it names", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"split": 1, "eject": 2.5}\n', { action: { split: 1, eject: 2.5 } }),
   ok("a None move is the same as no move", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"move": None, "eject": 0}\n', { action: { eject: 0 } }),
+  ok("spare names the owners it will not eat", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"move": 0, "spare": ["abc", "def"]}\n', { action: { move: 0, spare: ["abc", "def"] } }),
+  ok("spare may be a tuple, as long as a view holds blobs", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"spare": ("a",) * 100}\n', { action: { spare: Array(100).fill("a") } }),
+  ok("an empty spare list is a list", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"spare": []}\n', { action: { spare: [] } }),
+  ok("a None spare is the same as no spare", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"spare": None, "eject": 0}\n', { action: { eject: 0 } }),
 ];
 
 // Two strategies in one process: the first tries to damage things the second uses.

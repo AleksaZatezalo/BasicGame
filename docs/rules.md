@@ -48,10 +48,11 @@ A cell **eats** another when both of these hold:
 - its mass is at least {{eat.massRatio}} times the other's mass, and
 - the other's **centre** is inside the eater (distance between centres below the eater's radius).
 
-The eater takes all of the prey's mass at once. Details that matter:
+The prey cell is removed at once, and the eater gains the fraction **{{killerGain}}** of its mass (the setting is `killerGain`, from 0 to 1: 1 gives the eater all of it, and whatever it does not get vanishes). Details that matter:
 
 - Cells that can't eat each other overlap freely, so equals never fight.
-- A player's own cells never eat each other.
+- A player's own cells never eat each other, and when they merge no mass is lost, whatever `killerGain` says.
+- A strategy can ask not to eat particular players: see `spare` under [Actions](#actions).
 - Each tick, cells are processed heaviest first. A cell that has just eaten counts its new mass for what it can eat next.
 - For each cell, pellets are absorbed first and cells are checked second. Every cell absorbs pellets, protected or not.
 - **Spawn protection.** For {{spawn.protectionSeconds}} s after spawning, a blob can't eat other cells and can't be eaten by them. It can still absorb pellets, and a gift can still reach it.
@@ -61,13 +62,14 @@ Because bigger means slower, a cell that can eat you is always slower than you i
 
 ## Actions
 
-A strategy may return any of three actions each call (see [the action dict](/docs/strategy-api#the-action)). Angles are in radians; 0 points along +x (right) and y grows downward.
+A strategy may return any of four actions each call (see [the action dict](/docs/strategy-api#the-action)). Angles are in radians; 0 points along +x (right) and y grows downward.
 
 | Action | What happens |
 |---|---|
 | `move` | Sets the heading of every cell. Omit it and the blob stops. |
 | `split` | Every cell of at least {{split.minMass}} mass halves itself, up to {{cell.maxCells}} cells in total. Each new half starts one radius away in the chosen direction and is launched at {{split.burstSpeedMultiplier}}× its normal speed, decaying evenly to zero over {{split.burstSeconds}} s. That adds {{split.burstSpeedMultiplier}} × {{split.burstSeconds}} ÷ 2 seconds' worth of normal travel. Cooldown: {{split.cooldownSeconds}} s. |
 | `eject` | Every cell of at least {{eject.minMass}} mass pays {{giftCost}} mass and spits a **gift** pellet, worth {{giftBenefit}} to any *other* player that absorbs it (see [Gifts](#gifts)). The pellet leaves at {{eject.speed}} units per second, slows to rest within {{eject.travelSeconds}} s and so travels about {{derived.ejectRange}} units. Cooldown: {{giftCooldown}} s per player. |
+| `spare` | A list of owner ids, as they appear in your views. Your cells will not eat any cell of those players, for as long as this call is your latest. Omit it and you spare nobody. Nothing else changes: those players are still food for everyone else, and still eat you if they can. At most {{vision.maxBlobs}} ids count. |
 
 Remarks:
 
@@ -93,6 +95,12 @@ So two players can each be better or worse off depending on what the other does.
 | **You don't** | temptation {{giftBenefit}} | punishment 0 |
 
 The temptation ({{giftBenefit}}) beats the reward ({{derived.giftNet}}), which beats the punishment (0), which beats the sucker's payoff (−{{giftCost}}), and two rewards beat a temptation plus a sucker's payoff: this is a prisoner's dilemma. Giving pays only if the other side gives back often enough, which is why the arena has memory, ids and trust. The {{giftCooldown}} s cooldown stops a pair from handing each other gifts without limit: each player can net at most {{derived.giftNet}} mass per {{giftCooldown}} s that way.
+
+## Separation
+
+Partnerships can end by chance. When `meanPartnershipSeconds` is finite (now: {{meanPartnershipSeconds}} s, and Infinity means never), each player separates after a random wait, drawn from an exponential distribution with that mean, so the chance of separating in the next second is the same whatever has happened before. Separating moves the player, with the mass it has, to a free spot chosen at random, and gives it a **new owner id**. Everyone who knew the old id now sees a stranger. A player's cells all move together, and the player keeps all of its mass.
+
+The waits are per player. Two players who trade gifts are therefore separated when *either* one of them separates, so the average time a pair stays together is half the mean for one player, and less if one of them dies first.
 
 ## Food
 

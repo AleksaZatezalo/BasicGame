@@ -56,6 +56,10 @@ export const CONFIG = deepFreeze({
   giftBenefit: 24, // mass a different player gains by absorbing the pellet
   giftCooldown: 5, // seconds a player must wait between ejects, so that gifts cannot create unlimited mass
 
+  // Experiment controls. The defaults are the game as it was before they existed.
+  killerGain: 1, // 0..1: the fraction of an eaten cell's mass that the eater gets (the cell is removed either way)
+  meanPartnershipSeconds: Infinity, // mean time between a player's random separations (Infinity: never); see World._separate
+
   food: {
     pelletMass: 1,
     patchCapacity: 30,

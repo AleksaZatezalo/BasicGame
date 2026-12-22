@@ -37,13 +37,14 @@ The numbers are the defaults in `shared/config.js`. The website's **Docs → Rul
 **Blobs**
 - One account = one live blob = one strategy. A blob can split into up to 8 *cells*; all share the strategy and its memory.
 - `radius = 2·√mass`. Speed falls with size: `1200/√mass` units/s. A cell sees every object whose *edge* is within `400 + 5·radius` of its centre, so big blobs see farther. A strategy receives the union over its cells, cut to the nearest 100 cells and 60 pellets.
-- A cell **eats** another when its mass is at least 1.2× the other's and the other's centre is inside it. The eater takes all of the prey's mass. Cells that can't eat each other overlap freely.
+- A cell **eats** another when its mass is at least 1.2× the other's and the other's centre is inside it. The prey cell is removed and the eater gains the fraction `killerGain` of its mass (default 1: all of it; see the experiment controls below). Cells that can't eat each other overlap freely.
 - A player's own cells push apart until they can recombine (20 s after a split). After that the lighter ones drift toward the heaviest ready cell and merge on contact.
 - A blob **dies** when its last cell is eaten, when its strategy is removed for repeated faults, or when you terminate it. Upkeep never shrinks a cell below 20 mass.
 
 **Actions** (returned by the strategy, all optional; angles in radians, 0 = +x, y grows downward)
 - `move` steers every cell toward an angle. Omit it to stop.
 - `split` (halve and shoot): every cell with mass ≥ 60 halves itself and shoots the new half toward an angle (4× speed, decaying over 0.5 s; 1 s cooldown). The shot half is an ordinary cell, so it still needs the 1.2× rule to eat: splitting buys reach, not strength.
+- `spare` (optional) is a list of owner ids whose cells you will not eat; it holds until your next call and omitting it spares nobody.
 - `eject` (feed): every cell with mass ≥ 40 spits a pellet toward an angle (300 units/s, at rest within 1 s, about 150 units away). The player pays `giftCost` = 12 mass and can eject again only after `giftCooldown` = 5 s. Whoever touches the pellet absorbs it, which is how you feed another blob, or bait one. A *different* player that absorbs it gains `giftBenefit` = 24; the player that ejected it gets back only 10, so feeding yourself loses mass. Two players who both give net 12 each, a taker nets 24 and the giver −12 (a prisoner's dilemma).
 
 **Food**
@@ -51,6 +52,11 @@ The numbers are the defaults in `shared/config.js`. The website's **Docs → Rul
 
 **Upkeep**
 - Each player loses `0.00005 · M^1.5` mass per second, where `M` is their total mass across all cells. It grows faster than mass and is charged per player, so splitting yourself doesn't help, but two players holding 500 each pay about 29% less than one holding 1000. Mass held by a partner therefore saves upkeep; the ejection loss is the entry fee, and the partner can keep the mass or get eaten. Upkeep also caps blob size in a world that never ends.
+
+**Experiment controls** (rules in `shared/config.js` whose defaults are the game described above; they exist so that the question "where does reciprocity survive?" can be asked of the engine, see [`docs/experiment.md`](docs/experiment.md))
+- `killerGain` (0 to 1, default 1): the fraction of an eaten cell's mass that the eater gets. The cell is removed either way, and merging your own cells never loses mass.
+- `meanPartnershipSeconds` (default `Infinity`, never): each player separates after an exponentially distributed wait with this mean. It moves to a free random spot, keeping its mass, and gets a new opaque id, so everyone who knew it now sees a stranger.
+- The `spare` action (above) lets a strategy refuse to eat the players it names.
 
 **Life cycle**
 - Spawn at a random spot (the best of 12 candidates for free space) with 100 mass and 3 s protection (can't eat or be eaten by blobs).
@@ -88,7 +94,7 @@ def tick(view, mem, rng):   # called 5 times a second
 | `mem` | a dict that persists between calls (JSON types, 8 KB max) and resets at death. All your state lives here, beliefs included |
 | `rng` | a seeded `random.Random`; use it instead of `import random` |
 
-Events each have a `type`: `eject` and `split` (`owner`, `x`, `y`, `angle`); `absorbed` (`owner`'s ejected pellet was absorbed by `by`; also `mass`); `eaten` (`owner` was eaten by `by`).
+Events each have a `type`: `eject` and `split` (`owner`, `x`, `y`, `angle`); `absorbed` (`owner`'s ejected pellet was absorbed by `by`; also `mass`, what the absorber gained); `eaten` (`owner` was eaten by `by`).
 
 The engine reports raw observations only, never labels such as "threat" or "ally". Inference, Bayesian updating included, is your code. `print()` output is captured (the first 10 lines of each call, the last 50 of a life) and shown in the editor and the post-mortem.
 

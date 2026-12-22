@@ -34,6 +34,7 @@ LIMITS = {
     "max_print_lines": 10,  # per call; the server keeps the last 50 overall
     "max_print_chars": 200,
     "max_name": 32,
+    "max_spare": 100,  # owner ids in a `spare` list: as many blobs as a view can hold
 }
 
 ALLOWED_IMPORTS = ("math", "statistics", "collections", "itertools", "functools", "heapq", "bisect")
@@ -463,9 +464,16 @@ def _normalize_action(result):
         raise TypeError(f"tick must return a dict or None, not {_type_name(result)}")
     out = {}
     for key, value in result.items():
-        if key not in ("move", "split", "eject"):
-            raise ValueError(f"unknown action key {key!r}: use move, split or eject")
+        if key not in ("move", "split", "eject", "spare"):
+            raise ValueError(f"unknown action key {key!r}: use move, split, eject or spare")
         if value is None:
+            continue
+        if key == "spare":
+            if not isinstance(value, (list, tuple)) or not all(isinstance(owner, str) for owner in value):
+                raise ValueError(f"spare must be a list of owner ids (strings), not {value!r:.60}")
+            if len(value) > LIMITS["max_spare"]:
+                raise ValueError(f"spare may name at most {LIMITS['max_spare']} owners, not {len(value)}")
+            out[key] = list(value)
             continue
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not _math.isfinite(value):
             raise ValueError(f"{key} must be a finite angle in radians, not {value!r}")

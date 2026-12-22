@@ -78,19 +78,21 @@ Rules:
 
 ## The action
 
-`tick` returns a dict with any of three keys, or `None`. Every value is an **angle in radians**. 0 points along +x (right), π/2 points down, and `math.atan2(dy, dx)` gives the angle toward a point `dx`, `dy` away.
+`tick` returns a dict with any of four keys, or `None`. Three of them take an **angle in radians**. 0 points along +x (right), π/2 points down, and `math.atan2(dy, dx)` gives the angle toward a point `dx`, `dy` away. The fourth, `spare`, takes a list of owner ids.
 
 | Key | Effect |
 |---|---|
 | `"move"` | Heading of every cell, until your next call. |
 | `"split"` | Split your cells and launch the new halves toward this angle. |
 | `"eject"` | Spit a pellet toward this angle. |
+| `"spare"` | A list of owner ids (the strings in `view.blobs[...].owner`) whose cells you will not eat, until your next call. |
 
 ```python
 return {"move": 1.2}                   # head off at 1.2 radians
 return {"move": a, "split": a}         # chase, and lunge
 return {"move": a, "eject": a}         # keep going, and throw a pellet
 return {"eject": b}                    # stop, and throw a pellet
+return {"move": a, "spare": [b.owner]} # keep going, and don't eat that player if you touch it
 return {}                              # stop
 return None                            # change nothing: keep the last heading
 ```
@@ -99,7 +101,8 @@ The details:
 
 - **No `move` means stop.** Returning `{"eject": b}` or `{}` brings the blob to a halt. To carry on while you act, return `move` as well.
 - **`None` means "no decision".** Returning `None`, or having a call skipped, leaves the previous heading in place. A key whose value is `None` is the same as leaving it out.
-- **Values must be finite numbers.** `True`, `float("nan")`, a string, or any key other than those three is a fault.
+- **Values must be finite numbers**, except `spare`, which must be a list of strings (at most {{vision.maxBlobs}}). `True`, `float("nan")`, a string for an angle, or any key other than those four is a fault.
+- **`spare` is a standing order that you must renew.** It holds until your next call, like `move`, and leaving it out spares nobody; `None` as the whole return value changes nothing. Ids you list that nobody has are ignored. It is the only way to refuse a meal: cells eat what they touch and can eat. An id is the one a player has *now*, so if it separates (see [Rules](/docs/rules#separation)) it is a stranger again and is no longer spared.
 - **`split` and `eject` fire once per call**, and only if they are off cooldown ({{split.cooldownSeconds}} s for a split and {{giftCooldown}} s for an eject); otherwise they are dropped, not queued. See [Rules](/docs/rules#actions) for what each one does to your mass.
 - If a call has both, the split happens first.
 
