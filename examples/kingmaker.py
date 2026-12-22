@@ -8,12 +8,13 @@ import math
 
 NAME = "Kingmaker"
 
-MAX_SHORT = 60   # only help if this much mass (about six gifts) would make the runner-up safe
+MAX_SHORT = 60   # only help if this much mass (two or three gifts) would make the runner-up safe
 REACH = 90       # eject when the runner-up's edge is this close: a pellet flies about 150 units
 PAUSE = 20.0     # after a gift is intercepted, leave the matter alone this long
 MIN_MASS = 150   # never give below this
 COST = 12        # what a gift costs us
-GIFT = 10        # what a gift adds to the receiver
+GIFT = 24        # what a gift adds to the receiver (a pellet is worth this to anyone but us)
+COOLDOWN = 5.0   # seconds between our gifts: the arena drops an eject made sooner than this after the last
 EAT = 1.2
 DANGER = 130
 SPEED = 1200
@@ -57,7 +58,7 @@ def tick(view, mem, rng):
             edge = gap(me, runner) - 2 * math.sqrt(me.mass)
             flight = 1 - math.sqrt(max(0.0, 1 - edge / 150))
             angle = math.atan2(runner.y + runner.vy * flight - me.y, runner.x + runner.vx * flight - me.x)
-            if edge <= REACH and view.t - mem.get("shot", -9.0) > 1.5:
+            if edge <= REACH and view.t - mem.get("shot", -9.0) >= COOLDOWN:
                 mem["shot"] = view.t
                 return {"move": angle, "eject": angle}
             return {"move": angle}

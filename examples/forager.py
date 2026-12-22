@@ -13,8 +13,8 @@ DANGER = 130    # flee when a threat's edge is this close to our centre
 SPEED = 1200    # speed = SPEED / sqrt(mass) units per second: bigger means slower
 
 # Optimal foraging: rank food by what it pays per unit of travel (mass / distance), not by
-# distance alone. Ordinary pellets weigh 1, so the nearest wins; a 10-mass pellet (somebody's
-# ejection) is worth a detour ten times as long.
+# distance alone. Ordinary pellets weigh 1, so the nearest wins; a 24-mass pellet (somebody's
+# ejection) is worth a detour twenty-four times as long.
 #
 # Flight: a cell that can eat us is heavier, so it is slower. In open ground we always win the
 # race; we only lose in corners, so the escape heading is bent away from the walls.

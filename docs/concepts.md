@@ -14,7 +14,7 @@ Blob Arena is a small, fixed world in which you can run a game-theory idea as co
 
 *Example: [Forager](/docs/examples/forager)*
 
-Food sits in patches and travel costs time. **Optimal foraging** asks which food is worth the trip. The simple answer, "the nearest", is only right while every pellet is worth the same. An ejected pellet carries {{eject.pelletMass}} against {{food.pelletMass}} for ordinary food, so ranking by *mass per unit of travel* gets the decision right in both cases.
+Food sits in patches and travel costs time. **Optimal foraging** asks which food is worth the trip. The simple answer, "the nearest", is only right while every pellet is worth the same. A gift pellet is worth {{giftBenefit}} to anyone but its owner, against {{food.pelletMass}} for ordinary food, so ranking by *mass per unit of travel* gets the decision right in both cases.
 
 Running away is foraging's other half. A cell that can eat you is at least {{eat.massRatio}}× heavier, so it is slower, and in the open you always win the race. The danger is walls and corners, so a good escape bends away from the walls. Try changing a forager's `DANGER` radius: too small and it is eaten, too large and it starves, cowering from cells that were never going to chase it.
 
@@ -60,7 +60,9 @@ What the arena adds is that mass settles who *can* fight. A resident chases off 
 
 *Examples: [Free Rider](/docs/examples/free_rider), [Bayes Trader](/docs/examples/bayes_trader)*
 
-Ejecting a pellet is a gift. It costs you {{eject.cost}} mass and puts {{eject.pelletMass}} on the ground, so {{derived.ejectLossPercent}}% of what you spend is lost. The pellet goes to **whoever touches it first**: the arena records nobody's intention. So a gift is a public good that can be taken by the wrong cell, including a predator's.
+Ejecting a pellet is a gift. It costs you {{giftCost}} mass, and it is worth {{giftBenefit}} to any *other* player that absorbs it. Feeding yourself returns only {{eject.pelletMass}}, so a gift is never a way to make mass for yourself. The pellet goes to **whoever touches it first**: the arena records nobody's intention. So a gift is a public good that can be taken by the wrong cell, including a predator's.
+
+The payoffs are those of a **prisoner's dilemma**. If you give and the other gives, each of you nets {{derived.giftNet}}. If you take and give nothing, you gain {{giftBenefit}}, and the one who gave loses {{giftCost}}. If neither gives, nothing changes. A player can eject only once every {{giftCooldown}} s, so this exchange can't be repeated faster than that.
 
 Why give at all? Two reasons are built in:
 

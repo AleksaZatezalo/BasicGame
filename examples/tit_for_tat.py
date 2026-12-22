@@ -12,7 +12,8 @@ REACH = 90        # eject when the other cell's edge is this close: a pellet fli
 PATIENCE = 20.0   # seconds we keep trying to repay a gift
 MIN_MASS = 100    # never give below this
 COST = 12         # what a gift costs us
-GIFT = 10         # what a gift adds to the receiver
+GIFT = 24         # what a gift adds to the receiver (a pellet is worth this to anyone but us)
+COOLDOWN = 5.0    # seconds between our gifts: the arena drops an eject made sooner than this after the last
 EAT = 1.2
 DANGER = 130
 SPEED = 1200
@@ -55,7 +56,7 @@ def tick(view, mem, rng):
             edge = gap(me, target) - 2 * math.sqrt(me.mass)
             flight = 1 - math.sqrt(max(0.0, 1 - edge / 150))  # seconds the pellet takes to get there
             angle = math.atan2(target.y + target.vy * flight - me.y, target.x + target.vx * flight - me.x)
-            if edge <= REACH and view.t - mem.get("shot", -9.0) > 1.5:
+            if edge <= REACH and view.t - mem.get("shot", -9.0) >= COOLDOWN:
                 mem["shot"] = view.t
                 owed[2] += 1
                 return {"move": angle, "eject": angle}

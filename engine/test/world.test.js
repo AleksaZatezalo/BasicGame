@@ -175,7 +175,7 @@ test("split cells push apart, then drift together and merge after the recombine 
   near(w.mass(p), 200, 5);
 });
 
-test("eject pays 12 and the pellet carries 10", () => {
+test("eject pays 12 and the pellet is worth 24 to anyone but its owner", () => {
   const w = new World(quiet(), { seed: 1 });
   const p = w.addPlayer({ name: "A", x: 1500, y: 1500, mass: 100 });
   w.applyAction(p.id, { eject: 0 });
@@ -183,12 +183,14 @@ test("eject pays 12 and the pellet carries 10", () => {
   near(w.mass(p), 88, 0.05);
   assert.equal(w.moving.size, 1);
   const pellet = [...w.moving.values()][0];
-  assert.equal(pellet.mass, 10);
+  assert.equal(pellet.mass, 24, "what a different player gains by absorbing it (it used to carry 10)");
   assert.equal(pellet.owner, p.id);
 });
 
+// giftCooldown (5 s) is now the binding wait between ejects. These are the original assertions about
+// the 0.2 s floor, which still holds on its own when giftCooldown is switched off.
 test("eject has a cooldown and needs 40 mass", () => {
-  const w = new World(quiet(), { seed: 1 });
+  const w = new World(quiet({ giftCooldown: 0 }), { seed: 1 });
   const p = w.addPlayer({ name: "A", x: 1500, y: 1500, mass: 100 });
   w.applyAction(p.id, { eject: 0 });
   run(w, 1);
@@ -227,13 +229,13 @@ test("whoever touches an ejected pellet absorbs it, and both sides see an absorb
   const b = w.addPlayer({ name: "B", x: 1100, y: 1000, mass: 100 });
   w.applyAction(a.id, { eject: 0 });
   run(w, 12);
-  near(w.mass(b), 110, 0.1);
+  near(w.mass(b), 124, 0.1); // a different player gains giftBenefit (24); the pellet used to carry 10
   near(w.mass(a), 88, 0.1);
   const seen = w.buildView(b.id).events.filter((e) => e.type === "absorbed");
   assert.equal(seen.length, 1);
   assert.equal(seen[0].owner, w.publicId(a.id));
   assert.equal(seen[0].by, w.publicId(b.id));
-  assert.equal(seen[0].mass, 10);
+  assert.equal(seen[0].mass, 24, "the event reports what the absorber gained");
   assert.equal(w.buildView(a.id).events.filter((e) => e.type === "absorbed").length, 1);
 });
 

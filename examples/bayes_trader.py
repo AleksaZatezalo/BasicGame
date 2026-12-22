@@ -8,8 +8,9 @@ import math
 
 NAME = "Bayes Trader"
 
-COST = 12        # what a gift costs us: the eject cost
-GIFT = 10        # what a gift adds to the receiver
+COST = 12        # what a gift costs us
+GIFT = 24        # what a gift adds to the receiver (a pellet is worth this to anyone but us)
+COOLDOWN = 5.0   # seconds between our gifts: the arena drops an eject made sooner than this after the last
 BENEFIT = 36     # what a partner who repays is worth to us. A belief about the future, not a rule
 WINDOW = 20.0    # seconds we wait for a repayment before we read silence as a "no"
 REACH = 90       # eject when the other cell's edge is this close: a pellet flies about 150 units, then rests
@@ -83,7 +84,7 @@ def tick(view, mem, rng):
         edge = gap(me, target) - 2 * math.sqrt(me.mass)  # between the two edges
         flight = 1 - math.sqrt(max(0.0, 1 - edge / 150))  # seconds the pellet takes to get there
         angle = math.atan2(target.y + target.vy * flight - me.y, target.x + target.vx * flight - me.x)
-        if edge <= REACH and view.t - mem.get("shot", -9.0) > 2.0:
+        if edge <= REACH and view.t - mem.get("shot", -9.0) >= COOLDOWN:
             mem["shot"] = view.t
             return {"move": angle, "eject": angle}
         return {"move": angle}

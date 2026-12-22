@@ -12,8 +12,9 @@ EAT = 1.2
 DANGER = 130
 SPEED = 1200
 
-# Defection in its purest form: every gift is a pure gain, and giving costs 17% of the pellet,
-# so the free rider never ejects. It does cooperate in one way, and only in its own interest:
+# Defection in its purest form: every gift is a pure gain (24 mass for nothing), and giving would
+# cost it 12 and pay only others, so the free rider never ejects. It does cooperate in one way, and
+# only in its own interest:
 # when it sees a pellet being aimed at it, it stops so that the gift lands.
 #
 # It is a "test subject". Strategies that give (Bayes Trader, Tit For Tat) have to decide
@@ -41,7 +42,7 @@ def tick(view, mem, rng):
     if view.t < mem.get("catch_until", 0.0):
         return {}  # no move: stand still and let the pellet arrive
 
-    # Same pellet choice as Forager: mass per unit of travel, so a 10-mass gift outranks 1-mass food.
+    # Same pellet choice as Forager: mass per unit of travel, so a 24-mass gift outranks 1-mass food.
     for f in sorted(view.food, key=lambda p: -p.mass / (math.hypot(p.x - me.x, p.y - me.y) + 20)):
         if all(gap(f, t) > DANGER for t in threats):  # best first, but never inside a danger zone
             return {"move": math.atan2(f.y - me.y, f.x - me.x)}

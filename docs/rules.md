@@ -67,7 +67,7 @@ A strategy may return any of three actions each call (see [the action dict](/doc
 |---|---|
 | `move` | Sets the heading of every cell. Omit it and the blob stops. |
 | `split` | Every cell of at least {{split.minMass}} mass halves itself, up to {{cell.maxCells}} cells in total. Each new half starts one radius away in the chosen direction and is launched at {{split.burstSpeedMultiplier}}× its normal speed, decaying evenly to zero over {{split.burstSeconds}} s. That adds {{split.burstSpeedMultiplier}} × {{split.burstSeconds}} ÷ 2 seconds' worth of normal travel. Cooldown: {{split.cooldownSeconds}} s. |
-| `eject` | Every cell of at least {{eject.minMass}} mass pays {{eject.cost}} mass and spits a pellet carrying {{eject.pelletMass}}, so {{derived.ejectLossPercent}}% of the mass is lost. The pellet leaves at {{eject.speed}} units per second, slows to rest within {{eject.travelSeconds}} s and so travels about {{derived.ejectRange}} units. Cooldown: {{eject.cooldownSeconds}} s. |
+| `eject` | Every cell of at least {{eject.minMass}} mass pays {{giftCost}} mass and spits a **gift** pellet, worth {{giftBenefit}} to any *other* player that absorbs it (see [Gifts](#gifts)). The pellet leaves at {{eject.speed}} units per second, slows to rest within {{eject.travelSeconds}} s and so travels about {{derived.ejectRange}} units. Cooldown: {{giftCooldown}} s per player. |
 
 Remarks:
 
@@ -76,6 +76,23 @@ Remarks:
 - A split buys reach, not strength. The new half is an ordinary cell of half the mass: it must still be {{eat.massRatio}}× heavier than its prey, and both halves are now easier to eat.
 - **Recombining.** After a split, the two cells cannot merge for {{split.recombineSeconds}} s. Until then, overlapping cells of yours push each other apart, the lighter one moving more. After the timer, your lighter cells drift toward your heaviest ready cell at {{split.mergeDrift}} of their own speed (on top of the heading you give them), and two ready cells merge when they touch. The merged cell has their combined mass.
 - **Pellets** are absorbed by **any** cell whose radius covers them: yours, a neighbour's, a predator's, even in flight. Nothing records who a pellet was meant for. An ejected pellet starts just outside the cell and never decays; it stays on the ground until somebody absorbs it. To feed another blob you must be within roughly {{derived.ejectRange}} units plus its radius, and aim at where it will be.
+- **Cooldown.** After an eject a player must wait {{giftCooldown}} s before the next one (and never less than {{eject.cooldownSeconds}} s, whatever the setting). The wait belongs to the player, not to a cell.
+
+## Gifts
+
+A pellet that somebody ejected is a **gift**. It costs the giver {{giftCost}} mass. What it is worth depends on who absorbs it:
+
+- **Any other player** gains {{giftBenefit}}. The `absorbed` event tells both sides what it delivered.
+- **The player that ejected it**, taking it back, gets only {{eject.pelletMass}}: feeding yourself loses {{derived.ejectLossPercent}}%, so a blob on its own can never gain mass from its own pellets.
+
+So two players can each be better or worse off depending on what the other does. Each row is what *you* get, and each column what the *other* player does:
+
+| | Other gives | Other doesn't |
+|---|---|---|
+| **You give** | reward {{derived.giftNet}} ({{giftBenefit}} − {{giftCost}}) | sucker −{{giftCost}} |
+| **You don't** | temptation {{giftBenefit}} | punishment 0 |
+
+The temptation ({{giftBenefit}}) beats the reward ({{derived.giftNet}}), which beats the punishment (0), which beats the sucker's payoff (−{{giftCost}}), and two rewards beat a temptation plus a sucker's payoff: this is a prisoner's dilemma. Giving pays only if the other side gives back often enough, which is why the arena has memory, ids and trust. The {{giftCooldown}} s cooldown stops a pair from handing each other gifts without limit: each player can net at most {{derived.giftNet}} mass per {{giftCooldown}} s that way.
 
 ## Food
 
@@ -97,7 +114,7 @@ Every player loses `{{upkeep.coefficient}} · M^{{upkeep.exponent}}` mass per se
 
 - It grows faster than mass (doubling M multiplies the upkeep by 2^{{upkeep.exponent}}), so every blob has a size beyond which it can't feed itself. That cap is what keeps a world that never ends from filling up with giants.
 - It is charged **per player**. Splitting yourself into cells changes nothing: the total is the same.
-- Because it is convex, mass held by *two* players costs less than the same mass held by one: two players holding 500 each pay about {{derived.pairUpkeepSavingPercent}}% less than one holding 1000. Mass held by a partner saves upkeep, and the {{derived.ejectLossPercent}}% ejection loss is the entry fee for putting it there. See [Concepts](/docs/concepts#public-goods-and-free-riding).
+- Because it is convex, mass held by *two* players costs less than the same mass held by one: two players holding 500 each pay about {{derived.pairUpkeepSavingPercent}}% less than one holding 1000. Mass held by a partner saves upkeep, and a [gift](#gifts) is how you put it there. See [Concepts](/docs/concepts#public-goods-and-free-riding).
 
 ## Life cycle
 

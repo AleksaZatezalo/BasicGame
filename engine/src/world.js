@@ -6,12 +6,30 @@ const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const r1 = (v) => Math.round(v * 10) / 10;
 const r3 = (v) => Math.round(v * 1000) / 1000;
 
+// Rule values that would make the game meaningless are refused up front, with the name of the culprit.
+function checkRules(cfg) {
+  const bad = (name, why) => {
+    throw new RangeError(`config.${name} ${why}`);
+  };
+  const atLeastZero = (name, value) => {
+    if (!Number.isFinite(value) || value < 0) bad(name, `must be a number of at least 0, got ${value}`);
+  };
+  atLeastZero("giftCost", cfg.giftCost);
+  atLeastZero("giftBenefit", cfg.giftBenefit);
+  atLeastZero("giftCooldown", cfg.giftCooldown);
+  atLeastZero("eject.pelletMass", cfg.eject.pelletMass);
+  if (cfg.eject.pelletMass > cfg.giftCost) {
+    bad("eject.pelletMass", `must not exceed giftCost (${cfg.giftCost}): a blob that feeds itself must never gain mass`);
+  }
+}
+
 /**
  * The whole game state and its rules. Pure and deterministic: no I/O, no clocks, no Math.random.
  * The host (server) decides when strategies are called and feeds their actions in with applyAction().
  */
 export class World {
   constructor(config, { seed = 1 } = {}) {
+    checkRules(config);
     this.cfg = config;
     this.seed = seed >>> 0;
     this.rng = mulberry32(this.seed);
@@ -360,21 +378,25 @@ export class World {
     }
   }
 
+  // An ejected pellet is a gift: the cell pays giftCost, and the pellet is worth giftBenefit to any other
+  // player that absorbs it (see _resolveEating). One eject per player per giftCooldown, so that two
+  // players handing each other gifts can't mint mass faster than (giftBenefit - giftCost) per cooldown.
   _eject(p, angle) {
     if (this.tick < p.ejectReady) return;
     const cfg = this.cfg.eject;
+    const { giftCost, giftBenefit, giftCooldown } = this.cfg;
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
     const origin = this.centroid(p);
     let did = false;
     for (const cell of p.cells) {
       if (cell.mass < cfg.minMass) continue;
-      cell.mass -= cfg.cost;
+      cell.mass -= giftCost;
       const r = this.radius(cell.mass) + 4;
       this._addPellet(
         cell.x + cos * r,
         cell.y + sin * r,
-        cfg.pelletMass,
+        giftBenefit,
         p.id,
         cos * cfg.speed,
         sin * cfg.speed,
@@ -383,7 +405,7 @@ export class World {
       did = true;
     }
     if (did) {
-      p.ejectReady = this.tick + this.ticks(cfg.cooldownSeconds);
+      p.ejectReady = this.tick + this.ticks(Math.max(cfg.cooldownSeconds, giftCooldown));
       this._emit({ type: "eject", owner: p.id, x: origin.x, y: origin.y, angle });
     }
   }
@@ -581,10 +603,13 @@ export class World {
       this._forPelletsNear(a.x, a.y, this.radius(a.mass), (p) => absorbed.push(p));
       for (const p of absorbed) {
         if (p.dead) continue;
-        a.mass += p.mass;
-        if (p.owner !== 0 && p.owner !== pa.id) {
-          this._emit({ type: "absorbed", owner: p.owner, by: pa.id, x: p.x, y: p.y, mass: p.mass });
+        let gain = p.mass;
+        if (p.owner === pa.id) {
+          gain = this.cfg.eject.pelletMass; // taking your own pellet back returns less than the gift cost
+        } else if (p.owner !== 0) {
+          this._emit({ type: "absorbed", owner: p.owner, by: pa.id, x: p.x, y: p.y, mass: gain });
         }
+        a.mass += gain;
         this._removePellet(p);
       }
 

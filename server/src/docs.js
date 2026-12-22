@@ -15,7 +15,8 @@ export function derivedValues(config) {
   const pair = 2 * coefficient * 500 ** exponent;
   return {
     decisionHz: config.tickRate / config.decisionEvery,
-    ejectLossPercent: Math.round((1 - config.eject.pelletMass / config.eject.cost) * 100),
+    ejectLossPercent: Math.round((1 - config.eject.pelletMass / config.giftCost) * 100), // what feeding yourself loses
+    giftNet: config.giftBenefit - config.giftCost, // what each side gains from one exchange of gifts
     pairUpkeepSavingPercent: Math.round((1 - pair / single) * 100),
     patchCount: config.world.patches ** 2,
     radiusAtSpawn: round(radius(config.spawn.mass)),

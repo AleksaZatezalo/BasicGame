@@ -17,7 +17,8 @@ MAX_OWED = 2      # we never owe more than this many gifts to one player
 MAX_SHOTS = 2     # pellets thrown at one player for one gift before we let it go
 MIN_MASS = 100    # never give below this
 COST = 12         # what a gift costs us
-GIFT = 10         # what a gift adds to the receiver
+GIFT = 24         # what a gift adds to the receiver (a pellet is worth this to anyone but us)
+COOLDOWN = 5.0    # seconds between our gifts: the arena drops an eject made sooner than this after the last
 DANGER = 130      # flee when a threat's edge is this close to our centre
 SPEED = 1200      # speed = SPEED / sqrt(mass) units per second
 LUNGE = 1.0       # split when prey is within this many "half-cell reaches" (0 = never split)
@@ -26,11 +27,13 @@ SULK = 20.0       # how long we then leave that player alone
 
 # Whether we can eat a player decides how we treat it. A player with a cell that our strongest
 # cell can eat is prey: we hunt it the way Hunter does, and it gets nothing from us, however kind
-# it has been. With every other player we play tit for tat in its friendly form: the first move is
-# a gift, and after that a player gets one gift from us for every gift it gives us, and nothing
-# otherwise. A player that took our opening gift and never gave anything back is not fed again,
-# and not attacked either: tit for tat punishes by withholding, and only being edible makes
-# someone prey. Players move from one group to the other as the masses change.
+# it has been. Everyone else is a peer, which is to say a player whose cells are all heavier than
+# 1 / EAT of our strongest one (the engine's own eating rule). With a peer we play tit for tat in
+# its friendly form: the first move is a gift, and after that a player gets one gift from us for
+# every gift it gives us, and nothing otherwise. A player that took our opening gift and never
+# gave anything back is not fed again, and not attacked either: tit for tat punishes by
+# withholding, and only being edible makes someone prey. Players move from one group to the other
+# as the masses change.
 #
 # Kindness never overrides survival. Anything that can eat our weakest cell is fled from, kind
 # or not, and we never give to a cell that the gift would lift out of our reach (as in Tit For
@@ -142,7 +145,7 @@ def feed(view, mem, book, me, target):
     edge = gap(me, target) - 2 * math.sqrt(me.mass)  # between the two edges
     flight = 1 - math.sqrt(max(0.0, 1 - edge / 150))  # seconds the pellet takes to get there
     angle = math.atan2(target.y + target.vy * flight - me.y, target.x + target.vx * flight - me.x)
-    if edge <= REACH and view.t - mem.get("shot", -9.0) > 1.5:
+    if edge <= REACH and view.t - mem.get("shot", -9.0) >= COOLDOWN:
         r = ledger(book, target.owner)
         r["shots"] += 1
         mem["shot"] = view.t

@@ -43,12 +43,18 @@ export const CONFIG = deepFreeze({
 
   eject: {
     minMass: 40,
-    cost: 12, // mass the cell pays
-    pelletMass: 10, // mass the pellet carries (the rest is lost)
+    pelletMass: 10, // what the player that ejected a pellet gets back by absorbing it itself (below giftCost: self-feeding never pays)
     speed: 300,
     travelSeconds: 1,
-    cooldownSeconds: 0.2,
+    cooldownSeconds: 0.2, // the shortest wait between ejects, whatever giftCooldown says
   },
+
+  // Gifts. An ejected pellet is a gift to any other player that absorbs it. The payoffs are those of a
+  // prisoner's dilemma: temptation giftBenefit (take a gift, give none) > reward giftBenefit - giftCost
+  // (both give) > punishment 0 (neither gives) > sucker -giftCost (give, get nothing).
+  giftCost: 12, // mass the ejecting cell pays
+  giftBenefit: 24, // mass a different player gains by absorbing the pellet
+  giftCooldown: 5, // seconds a player must wait between ejects, so that gifts cannot create unlimited mass
 
   food: {
     pelletMass: 1,

@@ -44,7 +44,7 @@ The numbers are the defaults in `shared/config.js`. The website's **Docs → Rul
 **Actions** (returned by the strategy, all optional; angles in radians, 0 = +x, y grows downward)
 - `move` steers every cell toward an angle. Omit it to stop.
 - `split` (halve and shoot): every cell with mass ≥ 60 halves itself and shoots the new half toward an angle (4× speed, decaying over 0.5 s; 1 s cooldown). The shot half is an ordinary cell, so it still needs the 1.2× rule to eat: splitting buys reach, not strength.
-- `eject` (feed): every cell with mass ≥ 40 spits a pellet toward an angle (300 units/s, at rest within 1 s, about 150 units away; 0.2 s cooldown). It pays 12 mass and the pellet carries 10. Whoever touches the pellet absorbs it, which is how you feed another blob, or bait one.
+- `eject` (feed): every cell with mass ≥ 40 spits a pellet toward an angle (300 units/s, at rest within 1 s, about 150 units away). The player pays `giftCost` = 12 mass and can eject again only after `giftCooldown` = 5 s. Whoever touches the pellet absorbs it, which is how you feed another blob, or bait one. A *different* player that absorbs it gains `giftBenefit` = 24; the player that ejected it gets back only 10, so feeding yourself loses mass. Two players who both give net 12 each, a taker nets 24 and the giver −12 (a prisoner's dilemma).
 
 **Food**
 - The arena is a 10 × 10 grid of patches. Each patch regrows 1-mass pellets according to its own stock (capacity 30): an emptied patch regrows slowly, a half-full one fastest, and a small seed rate stops any patch dying for good. Stripping a patch hurts everyone who feeds there.
@@ -103,9 +103,10 @@ import math
 
 NAME = "Bayes Trader"
 
-COST = 12       # mass paid per gift (the eject cost)
+COST = 12       # mass paid per gift
 BENEFIT = 36    # what a repaid gift is worth to us (our own assumption)
 WINDOW = 20     # seconds we wait for a repayment
+COOLDOWN = 5    # seconds between ejects: the arena drops one made sooner than this after the last
 
 
 def tick(view, mem, rng):
@@ -145,7 +146,7 @@ def tick(view, mem, rng):
     # feed the most trusted neighbour while expected value is positive
     partners = [b for b in view.blobs
                 if b.mass < me.mass * 1.2 and b.owner not in waiting and p(b.owner) * BENEFIT > COST]
-    if partners and me.mass > 200 and view.t - mem.get("last_gift", -1e9) > 2:
+    if partners and me.mass > 200 and view.t - mem.get("last_gift", -1e9) >= COOLDOWN:
         best = max(partners, key=lambda b: p(b.owner))
         mem["last_gift"] = view.t
         return {"move": toward(best), "eject": toward(best)}
@@ -192,7 +193,7 @@ Several rules exist for game-theory reasons, so don't simplify them away.
 | Rule | Why it's there |
 |---|---|
 | Superlinear upkeep, charged per player | The source of cooperative surplus: you can only cut upkeep by holding mass in someone else's blob. It also caps blob size. |
-| Ejecting loses about 17% | The entry fee for cooperation: only durable partnerships pay, so reciprocity and trust matter. |
+| A gift costs 12 and is worth 24 to anyone else; feeding yourself loses 17%; one eject per 5 s | The payoffs of a prisoner's dilemma (taker 24 > both give 12 > neither 0 > giver −12), so only durable partnerships pay and reciprocity and trust matter. The cooldown stops a pair from minting mass by trading gifts without limit; the self-feeding loss stops a blob from minting mass alone. |
 | Opaque per-life ids, no names visible to strategies | Reputation is earned by behaviour and reset by death (a fresh identity costs you your mass). No chat or team tags, so alliances stay implicit. |
 | Strategy locked for the life, leaderboard hidden from blobs | Commitment: blobs act strictly by their rules. Humans adapt only between lives, which is the outer best-response loop. |
 | Raw events, `mem` and a seeded `rng` | Any learning rule can be written (Bayesian updating, bandits, regret matching) without the engine labelling anyone friend or foe. |
@@ -202,6 +203,8 @@ Several rules exist for game-theory reasons, so don't simplify them away.
 | All numbers in one versioned config | A mechanism-design lab: change one rule and watch the population respond. Each life records the config version. |
 
 ### What the examples do together (early observations)
+
+> **Out of date.** These were measured under the previous gift rule (a gift cost 12 and the pellet carried 10, with a 0.2 s cooldown), and they say nothing about the rule above. They are kept as a record of what that rule produced, not as findings about this one.
 
 From a few headless runs of `server/scripts/simulate.js`: every example with 3 copies each (30 blobs), 10 simulated minutes, seeds 1 to 3, unless a bullet says otherwise. These are observations, not tuning:
 
