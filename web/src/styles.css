@@ -2170,3 +2170,121 @@ select:focus {
     grid-column: 1 / -1;
   }
 }
+
+/* ---- lab: running a sweep (the admin's panel) ------------------------------------------ */
+
+.lab-run-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+}
+.lab-run-head h2 {
+  margin: 0;
+}
+.lab-run-state {
+  display: flex;
+  flex: 1 1 320px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+  min-width: 0;
+}
+.lab-run-state .live {
+  font-size: 14px;
+  color: var(--text-dim);
+  align-items: baseline;
+}
+.lab-run-state .live-dot {
+  flex: none;
+  align-self: center;
+}
+.lab-run-buttons {
+  margin-left: auto;
+}
+.lab-run-form {
+  margin-top: 14px;
+}
+.lab-run-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px 18px;
+  margin: 12px 0;
+}
+.lab-run-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.lab-run-field label {
+  font-weight: 550;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+.lab-run-field small {
+  font-size: 12px;
+  line-height: 1.35;
+}
+.lab-run-field [aria-invalid='true'] {
+  border-color: var(--bad);
+}
+.lab-run-problem {
+  color: var(--bad);
+}
+.lab-run-more > summary,
+.lab-run-log > summary {
+  cursor: pointer;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 550;
+}
+.lab-run-cost {
+  margin: 8px 0 14px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.lab-run-last {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--panel-2);
+}
+.lab-run-last p {
+  margin: 0;
+}
+.lab-run-last ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.lab-run-last-ok {
+  border-color: rgba(61, 220, 151, 0.45);
+  background: rgba(61, 220, 151, 0.08);
+}
+.lab-run-last-warn {
+  border-color: rgba(255, 180, 84, 0.5);
+  background: rgba(255, 180, 84, 0.08);
+}
+.lab-run-last-bad {
+  border-color: rgba(255, 107, 125, 0.5);
+  background: rgba(255, 107, 125, 0.09);
+}
+.lab-run-log {
+  margin-top: 14px;
+}
+.lab-run-log pre {
+  max-height: 240px;
+  margin: 8px 0 0;
+  padding: 10px 14px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #0d121b;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}

@@ -1,24 +1,29 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
+import { useAuth } from '../auth.jsx';
 import { EmptyState, ErrorBox, Spinner } from '../components/Feedback.jsx';
 import CellPanel from '../components/lab/CellPanel.jsx';
 import HeatmapFigure from '../components/lab/HeatmapFigure.jsx';
 import RunDetails from '../components/lab/RunDetails.jsx';
+import RunPanel from '../components/lab/RunPanel.jsx';
 import { ProgressPanel, SweepPicker } from '../components/lab/SweepBar.jsx';
-import { useRefreshToken, useRemote, useSweepList } from '../components/lab/hooks.js';
+import { useRefreshToken, useRemote, useRunner, useSweepList } from '../components/lab/hooks.js';
 import { useDocumentTitle } from '../hooks.js';
 import { chooseMetric, closeCell, existingCells, labSearch, openCell, pickSweep, readLabState, sweepRef } from '../lab/model.js';
+import { followRunner, isActive } from '../lab/runner.js';
 
 const LETTERS = 'ABCDEFGH';
 
-function Nothing({ problem }) {
+function Nothing({ problem, admin }) {
   return (
     <div className="card lab-empty">
       <h2>No results to show yet</h2>
       {problem ? <p>{problem}</p> : null}
       <p>
-        The results come from sweeps run on the command line, kept in a file of their own that this page reads. To make some, run the smallest sweep, which is enough to see this page at work:
+        {admin
+          ? 'Start the smallest sweep from “Run an experiment” above, which is enough to see this page at work, or run it on the command line:'
+          : "The results come from sweeps that the arena's admin runs, from this page or on the command line, and keeps in a file of their own that this page reads. To make some on the command line, run the smallest sweep, which is enough to see this page at work:"}
       </p>
       <pre className="command">npm run lab -- sweep --preset smoke</pre>
       <p className="muted">
@@ -105,11 +110,19 @@ export default function LabPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const state = useMemo(() => readLabState(new URLSearchParams(location.search)), [location.search]);
-  const list = useSweepList();
+  const { account } = useAuth();
+  const admin = Boolean(account?.isAdmin);
+  const runner = useRunner(admin);
+  const underway = isActive(runner.data);
+  const list = useSweepList(underway);
   const go = useCallback((next) => navigate({ search: labSearch(next) }, { replace: true }), [navigate]);
 
-  const available = list.data?.available ? list.data.sweeps : null;
+  const sweeps = list.data?.available ? list.data.sweeps : null;
+  const available = useMemo(() => followRunner(sweeps, runner.data), [sweeps, runner.data]);
   const sweep = available ? pickSweep(available, state.sweep) : null;
+  const nothingYet = Boolean(list.data) && (!available || available.length === 0);
+  // A sweep that has only just been started is in the address before it is in the results.
+  const beginning = underway && state.sweep !== null && runner.data.sweep?.name === state.sweep;
 
   // Without a sweep in the address the newest is shown; it is written there, so that a newer one starting does not change the page under the reader.
   const pinned = sweep && !state.sweep ? sweepRef(sweep) : null;
@@ -127,12 +140,22 @@ export default function LabPage() {
         </p>
       </div>
 
+      {admin ? (
+        <RunPanel
+          runner={runner}
+          sweeps={available ?? []}
+          selected={sweep}
+          expandedByDefault={nothingYet}
+          onStarted={(name) => go({ sweep: name, metric: state.metric, cells: [], boundary: state.boundary })}
+        />
+      ) : null}
+
       {!list.data && !list.error ? <Spinner label="Reading the results…" /> : null}
       {list.error && !list.data ? <ErrorBox error={list.error} onRetry={list.reload} /> : null}
       {list.error && list.data ? <ErrorBox error={list.error} onRetry={list.reload}>The results shown may be out of date.</ErrorBox> : null}
 
-      {list.data && !available ? <Nothing problem={list.data.problem} /> : null}
-      {available && available.length === 0 ? <Nothing /> : null}
+      {list.data && !available ? <Nothing problem={list.data.problem} admin={admin} /> : null}
+      {available && available.length === 0 ? <Nothing admin={admin} /> : null}
 
       {available && available.length > 0 ? (
         <>
@@ -141,6 +164,8 @@ export default function LabPage() {
           </div>
           {sweep ? (
             <SweepView key={sweep.id} sweep={sweep} list={list} state={state} go={go} />
+          ) : beginning ? (
+            <Spinner label={`Starting “${state.sweep}”…`} />
           ) : (
             <EmptyState>
               There is no sweep called “{state.sweep}” in the results. Choose one from the list.

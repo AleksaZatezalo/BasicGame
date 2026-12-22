@@ -29,7 +29,7 @@ export function SweepPicker({ sweeps, selected, onPick, missing }) {
 // Its own component so that the clock that says how old the numbers are does not redraw the charts every second.
 function Age({ at }) {
   const now = useNow(1000);
-  return at ? <span>Last checked {formatAge((now - at) / 1000)} ago</span> : null;
+  return at ? <span>Last checked {formatAge(Math.max(0, now - at) / 1000)} ago</span> : null;
 }
 
 export function ProgressPanel({ progress, updatedAt, error }) {

@@ -94,11 +94,11 @@ export function chooseMetric(summary, wanted) {
 
 const FALLBACK_POLL_MS = 30_000; // before the server has said how often to ask
 
-/** How long to wait before asking again: the poll interval while any sweep is running, and longer while none is. */
-export function pollDelayMs(list) {
+/** How long to wait before asking again: the poll interval while any sweep is running, and longer while none is. `running` says one is, whatever the list shows. */
+export function pollDelayMs(list, running = false) {
   const live = list?.live;
   if (!live) return FALLBACK_POLL_MS;
-  const running = (list.sweeps ?? []).some((s) => s.progress?.active);
+  running = running || (list.sweeps ?? []).some((s) => s.progress?.active);
   return live.pollSeconds * 1000 * (running ? 1 : live.idlePollFactor);
 }
 

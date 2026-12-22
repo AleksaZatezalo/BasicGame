@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api.js';
 import { pollDelayMs, refreshDue } from '../../lab/model.js';
+import { runnerPollMs } from '../../lab/runner.js';
 
 const aborted = (error) => error && error.name === 'AbortError';
 
@@ -47,9 +48,10 @@ export function useRemote(load, key, refreshKey = 0) {
 /**
  * The list of sweeps in the results file, each with how far it has got, asked again every `pollSeconds` while one is running and
  * less often while none is (the config says how often: it comes with the list). Nothing is asked while the tab is hidden. The last
- * good list stays on screen if a request fails.
+ * good list stays on screen if a request fails. `fast` says that one is being run from this page, whatever the list shows yet:
+ * it is asked at once when that changes, and at the quick rate while it holds.
  */
-export function useSweepList() {
+export function useSweepList(fast = false) {
   const [state, setState] = useState({ data: null, error: null, updatedAt: 0 });
   const [nonce, setNonce] = useState(0);
 
@@ -68,7 +70,7 @@ export function useSweepList() {
       try {
         const data = await api.lab.sweeps({ signal: controller.signal });
         if (stopped) return;
-        delay = pollDelayMs(data);
+        delay = pollDelayMs(data, fast);
         setState({ data, error: null, updatedAt: Date.now() });
       } catch (error) {
         if (stopped || aborted(error)) return;
@@ -83,10 +85,69 @@ export function useSweepList() {
       clearTimeout(timer);
       controller?.abort();
     };
-  }, [nonce]);
+  }, [nonce, fast]);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
   return { ...state, reload };
+}
+
+/**
+ * What the runner is doing, for the arena's admin: asked every `pollSeconds` while a sweep is under way from this page and
+ * less often otherwise (the answer says how often), and nothing is asked unless `enabled` or while the tab is hidden. `run(call)`
+ * makes a request that changes it (start, stop), keeps the answer, and asks again at once; a refusal is `actionError` until the next.
+ */
+export function useRunner(enabled) {
+  const [state, setState] = useState({ data: null, error: null });
+  const [action, setAction] = useState({ busy: false, error: null });
+  const [nonce, setNonce] = useState(0);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let stopped = false;
+    let timer = null;
+    let controller = null;
+    let delay = runnerPollMs(null); // until the first answer says how often; after a failure, as often as before
+    const loop = async () => {
+      if (stopped) return;
+      if (document.hidden) {
+        timer = setTimeout(loop, 1000);
+        return;
+      }
+      controller = new AbortController();
+      try {
+        const data = await api.lab.runner({ signal: controller.signal });
+        if (stopped) return;
+        delay = runnerPollMs(data);
+        setState({ data, error: null });
+      } catch (error) {
+        if (stopped || aborted(error)) return;
+        setState((s) => ({ ...s, error }));
+      }
+      timer = setTimeout(loop, delay);
+    };
+    loop();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      controller?.abort();
+    };
+  }, [enabled, nonce]);
+
+  const run = useCallback(async (call) => {
+    setAction({ busy: true, error: null });
+    let answer = null;
+    try {
+      answer = await call();
+      setState({ data: answer, error: null });
+      setAction({ busy: false, error: null });
+    } catch (error) {
+      setAction({ busy: false, error });
+    }
+    setNonce((n) => n + 1);
+    return answer;
+  }, []);
+
+  return { data: state.data, error: state.error, busy: action.busy, actionError: action.error, run };
 }
 
 /**

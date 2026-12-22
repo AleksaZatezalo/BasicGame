@@ -95,6 +95,10 @@ export const api = {
         `/api/lab/sweeps/${encodeURIComponent(ref)}/cell?killerGain=${encodeURIComponent(killerGain)}&meanPartnership=${encodeURIComponent(meanPartnership)}`,
         options,
       ),
+    // The arena's admin only: what the runner is doing, and starting or stopping a sweep (the body is a request as the server describes it).
+    runner: (options) => get('/api/admin/lab/runner', options),
+    start: (body) => request('POST', '/api/admin/lab/start', body),
+    stop: () => request('POST', '/api/admin/lab/stop', {}),
   },
 };
 
