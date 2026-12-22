@@ -37,9 +37,9 @@ npm start                               # then open http://localhost:3737/lab
 | The read-only API | `server/src/lab.js` |
 | The dashboard | `web/src/pages/LabPage.jsx`, `web/src/lab/`, `web/src/components/lab/` |
 
-# Overview
+## Overview
 
-## 1. Purpose and patterns
+### 1. Purpose and patterns
 
 **Purpose.** To see how the survival of reciprocal giving depends on two things that the theory of repeated games says matter: the temptation to eat a partner, and how long a partnership can be expected to last. The model is a test of mechanism. It is not calibrated to anything outside itself.
 
@@ -70,7 +70,7 @@ This is a benchmark and not a derivation of the simulator: it has one partner at
 
 **Reading the map.** TFT's share alone cannot tell "reciprocity survived" from "cooperation survived through ALLC", which gives to anyone and is not exploited unless someone is eating. BETRAYER also reciprocates but is counted on its own. Read the TFT share together with the cell's shares chart and the gift rate.
 
-## 2. Entities, state variables and scales
+### 2. Entities, state variables and scales
 
 **Individual (a player).** One cell of mass 100 at the start.
 
@@ -93,7 +93,7 @@ This is a benchmark and not a derivation of the simulator: it has one partner at
 
 **Scales.** A tick is 0.05 s; strategies decide every 0.2 s. A generation is 300 s: 6,000 ticks and 1,500 decisions per player. A player's radius is 2·√mass, 20 units at 100 mass; a typical pair of players is some hundreds of units apart. A run of 200 generations is 60,000 simulated seconds, and the full sweep (25 cells × 30 seeds × 200 generations) is 150,000 generations.
 
-## 3. Process overview and scheduling
+### 3. Process overview and scheduling
 
 ```text
 for each seed s, in each cell (g, L):                 # one run, in its own process
@@ -117,9 +117,9 @@ At the end, partnerships still going are closed as *cut off*. Nobody respawns du
 
 **One sweep.** Each (cell, seed) is a run in its own process, with by default two fewer processes than cores running at a time. Runs are started seed by seed across all cells, so a sweep that is stopped early has the same seeds in every cell. The parent process is the only writer of the results file.
 
-# Design concepts
+## Design concepts
 
-## 4. Design concepts
+### 4. Design concepts
 
 - **Basic principles.** Direct reciprocity in a repeated prisoner's dilemma with an exit option (eating the partner), and evolutionary selection on the strategies that play it. The shadow of the future is the chance that another exchange follows.
 - **Emergence.** Partnerships, their lengths and how they end, and the movement of the strategies' shares, all come out of individual rules. Nothing in a strategy knows what a partnership is beyond "a player with whom a gift each way was exchanged recently".
@@ -133,37 +133,37 @@ At the end, partnerships still going are closed as *cut off*. Nobody respawns du
 - **Collectives.** Partnerships are a measurement made on pairs, not something that exists in the model. There are no groups.
 - **Observation.** Per generation and per strategy: the count, fitness, deaths, kills, betrayals, gifts given and repaid, ejects, and mass gained from food, gifts and kills. Per partnership kind: how many, how they ended, how many exchanges, how long they lasted and the mass at stake. All of it is read from engine events and masses.
 
-# Details
+## Details
 
-## 5. Initialization
+### 5. Initialization
 
 - A run starts with 25 of each label, in the order ALLC, ALLD, TFT, BETRAYER.
 - Each generation starts from a new world. Every food patch holds half its capacity (15 pellets of mass 1). Each individual starts at a uniformly random point at least 150 from the walls, with mass 100, protection for 3 s, an empty book and no cooldown. With *L* finite, its first separation is drawn from the exponential distribution.
 - The world's seed, the placement and the reproduction each come from their own stream, a function of (seed, generation).
 - A sweep's seeds are 1 to *N*, and **every cell uses the same seeds**.
 
-## 6. Input data
+### 6. Input data
 
 None. Every number is in `shared/config.js`: the rules in `CONFIG`, the experiment in `EXPERIMENT`. A sweep stores the whole of both with every run, with a hash of them and the git commit of the code.
 
-## 7. Submodels
+### 7. Submodels
 
-### 7.1 The game
+#### 7.1 The game
 
 The world is the game's engine, unchanged: see [the rules](rules.md) and [the strategy API](strategy-api.md). What matters here: a cell eats another when its mass is at least 1.2 times the other's and the other's centre is inside it; food regrows by patch; upkeep is 0.00005·*M*^1.5 per second, so mass held by a partner saves upkeep; a strategy's `spare` list is a promise not to eat those ids. The experiment's players never split, so each has one cell.
 
-### 7.2 The two controls
+#### 7.2 The two controls
 
 - **`killerGain` *g*.** When a cell is eaten, the eater gains *g* times its mass. The prey is always removed and the rest of its mass disappears. At *g* = 1 this is the plain game.
 - **`meanPartnershipSeconds` *L*.** Each player has its own clock. The wait to its next separation is exponential with mean *L*, drawn in continuous time and taken at the first tick at or after it. At a separation the whole player is moved to a free random place (the best of 12 candidates, the one farthest from every other cell), given a new public id, and keeps its mass, its pellets in flight and the engine's record of who threw what, so a separation cannot launder a gift. Strategies are not told: they see that the ids around them have changed. Separation has a random stream of its own, so switching it on does not change where food grows. `Infinity` turns it off.
 
 Because the clocks are independent, a pair is separated at twice the rate of one player, and **the mean time to a pair's first separation is *L* / 2, not *L***. The dashboard draws both numbers.
 
-### 7.3 Gifts
+#### 7.3 Gifts
 
 An `eject` takes *c* = 12 from a cell of at least 40 mass and throws a pellet of mass 10 at 300 units per second, which comes to rest within 1 s about 150 units away. A player can eject once per 5 s. The first different player whose cell touches the pellet absorbs it and gains *b* = 24; the giver who touches its own pellet gets only 10 back, so feeding yourself never pays. A pellet can be caught by someone other than the one it was thrown at. The engine reports a gift as an `absorbed` event, and the strategy sees only its own gifts given and received.
 
-### 7.4 The routine all four strategies share
+#### 7.4 The routine all four strategies share
 
 In priority order: **flee**, **eat** (BETRAYER only), **give**, **forage**. The first that applies decides the move.
 
@@ -173,7 +173,7 @@ In priority order: **flee**, **eat** (BETRAYER only), **give**, **forage**. The 
 - **Forage.** Go to the visible pellet with the best mass per distance that is not near a threat, or to the middle of the arena when there is none.
 - **Spare.** Every call, a strategy lists every id it sees in `spare`, except those it means to eat. So ALLC, ALLD and TFT cannot eat anyone, even by accident.
 
-### 7.5 What the strategies differ in
+#### 7.5 What the strategies differ in
 
 Only two columns of the behaviour table, *give* and *kill*, which are in `EXPERIMENT.strategies`.
 
@@ -192,7 +192,7 @@ Only two columns of the behaviour table, *give* and *kill*, which are in `EXPERI
 
 **Mass-safety is off.** The routine has a switch (`massSafety`) that would refuse a gift to a non-partner that could lift it high enough to eat the giver. With it on, two players of equal mass below about 192 can never open a gift (100 + 24 ≥ 1.2 × (100 − 12)), and everyone starts at 100, so at the start nobody could give anyone anything. It is off, and the switch is there to test what it changes.
 
-### 7.6 Partnerships as measured
+#### 7.6 Partnerships as measured
 
 A gift is an `absorbed` event. An **exchange** is complete when a gift in each direction has arrived, neither older than the 30 s timeout. A **partnership** starts at the first completed exchange between two players and ends, once, in one of five ways:
 
@@ -206,15 +206,15 @@ A gift is an `absorbed` event. An **exchange** is complete when a gift in each d
 
 A partnership counts the exchanges it had and the **mass at stake**: at each exchange, the mean of the two partners' masses. One that has a BETRAYER in it, either side, is marked. Other measures: a gift is *repaid* when its receiver gives one back within the timeout; income is mass absorbed from food, from other players' pellets, and from eating.
 
-### 7.7 Fitness, selection and mutation
+#### 7.7 Fitness, selection and mutation
 
 Fitness of individual *i* is (1/*T*) Σ*ₜ* *m*ᵢ(*t*) over the *T* = 6,000 ticks, with the mass after each tick and zero from the tick the player dies. Each of the 100 children copies a parent drawn with probability proportional to the parent's fitness (all equal if nobody earned anything); then, with probability 0.01, its label is replaced by one of the *other* three, chosen uniformly. The size never changes.
 
-### 7.8 Reciprocity survival
+#### 7.8 Reciprocity survival
 
 For one run, the share of TFT in a generation is the count of TFT among the players that played it, over 100 (generation 0 is the starting population). The **tail** is the last quarter of the run's generations, rounded up: 2 of 5, 13 of 50, 50 of 200. A run's value is the mean of its TFT share over the tail. A cell's value is the mean of those over its finished seeds, with a **95% percentile bootstrap interval across seeds** (2,000 resamples). Generations of one run are a time series, so only seeds are resampled. A seed that has not played all its generations is left out of the headline numbers and drawn in the history charts as far as it has got. The **neutral baseline** is 1/4: what the share would be on average if no strategy had an advantage. The other four metrics (BETRAYER share, gifts per player per minute, betrayals per player per minute, mean fitness) are averaged over the same tail in the same way.
 
-### 7.9 The prediction, and how *w* and *M* are measured
+#### 7.9 The prediction, and how *w* and *M* are measured
 
 For each cell, from partnerships **that no BETRAYER took part in**, pooled over all generations of the finished seeds:
 
@@ -225,13 +225,13 @@ For each cell, from partnerships **that no BETRAYER took part in**, pooled over 
 
 The dashboard's boundary is where the margin is zero, drawn as straight lines between the cell centres. In a cell without a finite *M* or *w* the margin is missing and nothing is drawn through it.
 
-# Reference
+## Reference
 
-## Parameters
+### Parameters
 
 Every number below is in `shared/config.js`. Changing one starts a new configuration hash, so a sweep with the old one cannot be continued with it.
 
-### The rules the experiment uses (`CONFIG`)
+#### The rules the experiment uses (`CONFIG`)
 
 | Parameter | Value | Meaning |
 |---|---|---|
@@ -269,7 +269,7 @@ Every number below is in `shared/config.js`. Changing one starts a new configura
 | `CONFIG.killerGain` | 1 | *g*, the default; a sweep sets it for each cell |
 | `CONFIG.meanPartnershipSeconds` | Infinity | *L*, the default (never); a sweep sets it for each cell |
 
-### The population and the strategies (`EXPERIMENT`)
+#### The population and the strategies (`EXPERIMENT`)
 
 | Parameter | Value | Meaning |
 |---|---|---|
@@ -286,7 +286,7 @@ Every number below is in `shared/config.js`. Changing one starts a new configura
 | `EXPERIMENT.strategies.BETRAYER.give` | "reciprocate" | as TFT |
 | `EXPERIMENT.strategies.BETRAYER.kill` | "partners" | eats a partner in good standing once heavy enough |
 
-### What the routine uses (`EXPERIMENT.policy`)
+#### What the routine uses (`EXPERIMENT.policy`)
 
 | Parameter | Value | Meaning |
 |---|---|---|
@@ -311,7 +311,7 @@ Every number below is in `shared/config.js`. Changing one starts a new configura
 | `EXPERIMENT.policy.leadSeconds` | 1.5 | the most a throw or a chase leads a moving target |
 | `EXPERIMENT.policy.bookSize` | 40 | players remembered at once |
 
-### Sweeps, statistics and the dashboard (`EXPERIMENT`)
+#### Sweeps, statistics and the dashboard (`EXPERIMENT`)
 
 | Parameter | Value | Meaning |
 |---|---|---|
@@ -336,14 +336,14 @@ Every number below is in `shared/config.js`. Changing one starts a new configura
 | `EXPERIMENT.live.rateWindowSeconds` | 600 | throughput, and so the time left, is taken over this long |
 | `EXPERIMENT.live.activeSeconds` | 120 | a sweep that has stored nothing for this long is not running |
 
-## Reproducing a result
+### Reproducing a result
 
 - A generation is a function of its labels, the config, the seed and its number. A run is stored generation by generation with its checkpoint, so stopping and resuming changes nothing, and the same sweep on one process or many stores the same numbers (both are tested).
 - Each sweep stores its full config and a hash of it, and each run the seed and the git commit. **Run a real sweep from a committed working tree**: a sweep started with uncommitted changes records that fact, and the page says so under *Run details*.
 - A sweep is found by its name. Running the same name with a different config is refused, in words; give the new one a new name.
 - The engine uses no clock and no `Math.random`, but it does use floating-point functions (`Math.pow`, `Math.sqrt`, trigonometry). They give identical results on the same Node.js version and processor family. A different version could differ in the last digit and so, because the dynamics amplify small differences, in the trajectory of a single run, though not in what the many runs measure. The engine's pinned fingerprints (`engine/test/controls.test.js`) are what would show it.
 
-## Assumptions and limits that could bias a result
+### Assumptions and limits that could bias a result
 
 None of these was tuned to any outcome. They are listed so that the reader can weigh them, and each can be tested by changing the config and running a sweep with another name.
 
@@ -360,7 +360,7 @@ None of these was tuned to any outcome. They are listed so that the reader can w
 11. **Space matters.** Who meets whom depends on the foraging paths of 100 players in 3000 × 3000, and *w* depends on how often two partners are in reach of each other. The density of players, the size of the arena and the vision are not varied.
 12. **Exchange rates are capped.** One eject per 5 s per player, so a pair makes at most one exchange every 5 s or so, and a partnership of *L* / 2 = 7.5 s has room for one or two.
 
-## How it is checked
+### How it is checked
 
 - **Engine**: with the controls at their defaults, the game is bit-for-bit what it was before they existed (pinned fingerprints); each control is tested alone.
 - **Strategies** (`experiments/test/policy.test.js`): each rule of the table above, that ALLD gives nothing, that only BETRAYER leaves anyone unspared, that no strategy asks for an eject early, and that policy.js holds no number of its own. A check that four labels with the same behaviour are paid alike (`neutrality.test.js`), and that it can see a label that is paid differently.
@@ -369,7 +369,7 @@ None of these was tuned to any outcome. They are listed so that the reader can w
 - **Sweeps**: parallel equals serial, and stop-and-resume equals never stopped.
 - **The page**: the layout, scales, boundary and exports are pure functions tested against a real results file built by the same code, and a test scans the page's text for words that would state a conclusion.
 
-## References
+### References
 
 - Grimm, V., et al. (2006). A standard protocol for describing individual-based and agent-based models. *Ecological Modelling* 198, 115–126.
 - Grimm, V., et al. (2010). The ODD protocol: a review and first update. *Ecological Modelling* 221, 2760–2768.
