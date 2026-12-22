@@ -10,6 +10,7 @@
   "workspaces": [
     "shared",
     "engine",
+    "experiments",
     "server",
     "web"
   ],
@@ -17,7 +18,8 @@
     "dev": "concurrently -k -n server,web -c blue,green \"npm run dev -w server\" \"npm run dev -w web\"",
     "build": "npm run build -w web",
     "start": "npm start -w server --",
-    "test": "npm test --workspaces --if-present"
+    "test": "npm test --workspaces --if-present",
+    "lab": "npm run lab -w experiments --"
   },
   "devDependencies": {
     "concurrently": "^10.1.0"

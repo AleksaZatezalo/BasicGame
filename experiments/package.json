@@ -1,0 +1,20 @@
+{
+  "name": "@arena/experiments",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The reciprocity experiment: strategies, evolution, sweeps and the statistics over them.",
+  "exports": {
+    ".": "./src/index.js",
+    "./aggregate": "./src/aggregate.js",
+    "./store": "./src/store.js"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "lab": "node src/cli.js"
+  },
+  "dependencies": {
+    "@arena/engine": "*",
+    "@arena/shared": "*"
+  }
+}

@@ -95,3 +95,73 @@ export const CONFIG = deepFreeze({
     maxEvents: 200, // events buffered per player between strategy calls
   },
 });
+
+// The reciprocity experiment (see docs/experiment.md). Nothing here changes the rules of the game: the
+// rules are CONFIG above, plus the two controls killerGain and meanPartnershipSeconds that a sweep varies.
+// Every number the experiment's strategies, evolution loop, statistics and dashboard use is in this object.
+export const EXPERIMENT = deepFreeze({
+  // The four strategies. They share ONE foraging, movement and fleeing routine and differ only in what
+  // they give and whom they eat. give: "always" gives to anyone it can reach, "never" gives nothing,
+  // "reciprocate" opens with a gift to a stranger and then repays each gift it receives.
+  // kill: "never" eats no one, "partners" eats a partner in good standing as soon as it is heavy enough.
+  // The order is the order of the labels everywhere (shares, colours, tables).
+  strategies: {
+    ALLC: { give: "always", kill: "never" },
+    ALLD: { give: "never", kill: "never" },
+    TFT: { give: "reciprocate", kill: "never" },
+    BETRAYER: { give: "reciprocate", kill: "partners" },
+  },
+
+  population: 100, // players per generation, equal shares of each strategy at the start
+  generationSeconds: 300, // simulated seconds per generation, with no respawning
+  mutationRate: 0.01, // chance that a child is born as a random OTHER strategy
+
+  // A partner "in good standing" is one with whom a mutual exchange of gifts was completed within this
+  // many seconds. The strategies use it to decide whom to trust, and the partnership tracker uses the
+  // same number to decide that a partnership with no exchange for this long has ended.
+  timeoutSeconds: 30,
+
+  // Everything the strategies' routine needs beyond the rules in CONFIG.
+  policy: {
+    reach: 90, // throw a gift when the other cell's edge is this close (a pellet flies about 150 units)
+    standoff: 45, // the edge-to-edge distance at which a giver holds still and throws
+    standoffSlack: 15, // it closes in beyond standoff + this and backs off inside standoff - this
+    prepareSeconds: 1, // a giver leaves its foraging for its target this long before the cooldown ends, plus the walk
+    near: 250, // approach and feed a player only this close, unless a gift is owed
+    openEverySeconds: 8, // least time between two opening gifts, so that a crowd of strangers can't drain a player
+    patienceSeconds: 20, // how long a gift received stays owed
+    maxOwed: 2, // gifts owed to one player at most
+    maxShots: 2, // pellets thrown at one player for one gift before it is let go
+    minGiveMass: 100, // never give while lighter than this
+    massSafety: false, // when true, a non-partner is given nothing that would lift it to eat the giver
+    dangerDistance: 130, // flee a cell that can eat us when its edge is this close to our centre
+    fleeSoftening: 30, // flight is pushed away from each threat with weight 1 / (edge gap + this)
+    fleeLookaheadSeconds: 1.5, // flight headings are checked for the wall this many seconds ahead
+    fleeWallPad: 20, // and this far from the wall, beyond a radius
+    fleeStep: 0.5, // radians between flight headings that are tried
+    fleeTries: 12, // how many flight headings are tried: 0, +1, -1, +2, -2, ... times the step
+    foodDistanceOffset: 20, // a pellet scores mass / (distance + this)
+    leadSeconds: 1.5, // the most a throw or a chase leads a moving target
+    bookSize: 40, // players remembered at once
+  },
+
+  stats: {
+    tailFraction: 0.25, // reciprocity survival is the mean TFT share over this last fraction of generations
+    bootstrapResamples: 2000, // resamples of the seeds for each confidence interval
+    bandResamples: 500, // the same, for the many per-generation bands of the cell view
+    confidence: 0.95,
+  },
+
+  sweep: {
+    grid: {
+      killerGain: [0, 0.25, 0.5, 0.75, 1],
+      meanPartnershipSeconds: [15, 30, 60, 120, 240],
+    },
+    // "corners" uses the first and last value of each axis, "grid" uses them all.
+    presets: {
+      smoke: { axes: "corners", seeds: 2, generations: 5 },
+      pilot: { axes: "corners", seeds: 10, generations: 50 },
+      full: { axes: "grid", seeds: 30, generations: 200 },
+    },
+  },
+});
