@@ -78,6 +78,16 @@ export function formatDuration(seconds) {
   return `${(seconds / 86400).toFixed(1)} days`;
 }
 
+/**
+ * About how wide a piece of text is in pixels at a font size, for deciding whether it fits: digits are wide, punctuation and
+ * spaces narrow, bold a little wider. A shade generous, so that what is judged to fit does.
+ */
+export function textWidth(text, size = 11, weight = 400) {
+  let em = 0;
+  for (const ch of String(text)) em += /[0-9]/.test(ch) ? 0.58 : /[\s.,:;'|!()[\]\u2212\u2013-]/.test(ch) ? 0.32 : /[A-Z]/.test(ch) ? 0.68 : 0.56;
+  return em * size * (weight >= 600 ? 1.08 : 1);
+}
+
 /** Break text into lines of at most `max` characters, at spaces (a word longer than that stays whole). */
 export function wrapText(text, max) {
   const lines = [];

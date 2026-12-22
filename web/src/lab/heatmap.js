@@ -4,11 +4,16 @@
 //
 // It is drawn in layers: the cells' colours, then the boundary, then each cell's text (with an outline when the boundary is
 // on, so that a line passing behind it does not make it hard to read) and the click target.
+//
+// The axes are drawn to scale (see grid.js): where the values of a control are evenly spaced the cells are of one size, and
+// where they are not, a cell is as wide as the stretch of the axis nearest to its value, so a position on the axis, such as
+// the boundary's, means the same wherever it is.
 
-import { contour } from "./contour.js";
-import { cellMargin, cellStatus, cellValue, describeCell, keyOf, marginGrid, seedsText } from "./model.js";
+import { boundaryOf } from "./boundary.js";
+import { alongCentres, assignLanes, axisLayout } from "./grid.js";
+import { cellMargin, cellStatus, cellValue, describeCell, keyOf, seedsText } from "./model.js";
 import { THEME, textOn, viridis } from "./palette.js";
-import { clamp, formatMetric, formatSeconds, formatSigned, formatValue, niceCeil, niceTicks, wrapText } from "./scale.js";
+import { clamp, formatMetric, formatSeconds, formatSigned, formatValue, niceCeil, niceTicks, textWidth, wrapText } from "./scale.js";
 import { circle, group, hatch, line, path, polyline, rect, text } from "./svg.js";
 
 // The metric the experiment is about has a name of its own
@@ -16,6 +21,13 @@ const TITLES = { tftShare: "Reciprocity survival" };
 const COLOUR_STEPS = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
 const BAR_SLICES = 64;
 const BASELINE = "#ffffff";
+
+// the room round the grid for its axes and its key
+const MARGIN = { left: 104, top: 16, right: 214, bottom: 100 };
+const LANE = 15; // how far below the first row of labels under the grid a second one is
+const PAD = 6; // the room a cell keeps between its text and its edge
+const TURNED_MIN = 8; // the least size of text turned on its side, which is what a cell too narrow for its value has
+const BADGE = 9; // the radius of the letter that marks a cell that is open
 
 /** The range the colours cover: a share has a fixed range, 0 to 1; any other metric runs from 0 to a round number above its largest mean. */
 export function colorDomain(info, cells, metric) {
@@ -27,29 +39,107 @@ export function colorDomain(info, cells, metric) {
 const tick = (info, t) => (info?.scale ? String(Number(t.toFixed(3))) : formatValue(t));
 
 /**
- * `summary` is the API's sweep summary. Returns { scene, domain, cells, boundary }: the scene to draw, the range of the colours,
- * where each cell is (for tests and for the page), and the boundary's polylines in pixels.
+ * Where everything of a sweep's grid goes. `across` and `up` are the axes' layouts (grid.js), in pixels from the grid's left edge
+ * and its bottom edge. `rectAt(c, r)` is the cell of column c and row r (rows count up from the shortest length), and `point`
+ * puts a position among the values, such as the boundary's, on the page: 1.25 columns is a quarter of the way from the second
+ * gain to the third, at the same fraction of the way between their places.
+ */
+export function gridLayout(summary) {
+  const { killerGain: gains, meanPartnershipSeconds: lengths } = summary.sweep.axes;
+  const cols = gains.length;
+  const rows = lengths.length;
+  const cellW = clamp(Math.floor(620 / cols), 98, 168);
+  const cellH = clamp(Math.round(cellW * 0.68), 78, 112);
+  const { left, top } = MARGIN;
+  const gridW = cols * cellW;
+  const gridH = rows * cellH;
+  const across = axisLayout(gains, "linear", gridW);
+  const up = axisLayout(lengths, "log", gridH);
+  const rectAt = (c, r) => ({ x: left + across.edges[c], y: top + gridH - up.edges[r + 1], w: across.edges[c + 1] - across.edges[c], h: up.edges[r + 1] - up.edges[r] });
+  const point = ([column, row]) => [left + alongCentres(across.centres, column), top + gridH - alongCentres(up.centres, row)];
+  return { gains, lengths, cols, rows, left, top, gridW, gridH, across, up, rectAt, point };
+}
+
+/**
+ * What a cell says in the room it has. `lines` are in the order of how much they matter, the first being the cell's value, each
+ * { text, size, weight, italic, dy } with dy the line's baseline below the cell's top. As many as fit are shown; if only the value
+ * does it is centred; if it does not fit across it is turned on its side (when `turnable`); and if it still does not, nothing is
+ * shown, and the cell's label, which is also its tooltip, says it all.
+ */
+export function cellText(lines, { x, y, w, h }, style, { turnable = true } = {}) {
+  const [head] = lines;
+  const cx = x + w / 2;
+  const across = (l, size = l.size) => textWidth(l.text, size, l.weight) + 2 * PAD <= w;
+  const n = lines.findIndex((l) => !(across(l) && l.dy + 4 <= h));
+  const shown = n === -1 ? lines.length : n;
+  const set = (l, at, o = {}) => text(at[0], at[1], l.text, { size: l.size, weight: l.weight, italic: l.italic, anchor: "middle", ...style, ...o });
+  if (shown >= 2) return lines.slice(0, shown).map((l) => set(l, [cx, y + l.dy]));
+  if (across(head) && head.size + 2 * PAD <= h) return [set(head, [cx, y + h / 2 + head.size * 0.35])];
+  const size = Math.min(14, w - 5);
+  if (turnable && size >= TURNED_MIN && textWidth(head.text, size, head.weight) + 2 * PAD <= h) return [set({ ...head, size }, [cx + size * 0.35, y + h / 2], { rotate: -90 })];
+  return [];
+}
+
+/** The letter that marks a cell as open: in a circle if the cell is wide enough, otherwise just the letter. */
+function badge(letter, { x, y, w }) {
+  const wide = w >= 2 * BADGE + 10;
+  if (wide) return [circle(x + 15, y + 15, BADGE, { fill: "#ffffff" }), text(x + 15, y + 19, letter, { size: 12, weight: 700, anchor: "middle", fill: THEME.bg })];
+  const size = Math.min(12, w - 6);
+  return size >= TURNED_MIN ? [text(x + w / 2, y + 12 + size / 3, letter, { size, weight: 700, anchor: "middle", fill: "#ffffff", halo: THEME.bg })] : [];
+}
+
+/**
+ * The labels of the axes, and their titles. A label is at its value's place; where two would touch the second goes a lane
+ * lower on the killerGain axis (a short line leads to it), and on the length axis it is left out (the cell's label has it).
+ * Returns { items, lanes, ticks }: the drawing, how many lanes under the grid there are, and where each value is.
+ */
+function axes({ gains, lengths, left, top, gridW, gridH, across, up }) {
+  const items = [];
+  const bottom = top + gridH;
+  const gainTexts = gains.map(String);
+  const lane = assignLanes(across.centres, gainTexts.map((t) => textWidth(t, 12)), 5, 2);
+  gains.forEach((g, c) => {
+    if (lane[c] === null) return;
+    const x = left + across.centres[c];
+    const y = bottom + 18 + lane[c] * LANE;
+    if (across.toScale || lane[c] > 0) items.push(line(x, bottom, x, lane[c] > 0 ? y - 12 : bottom + 4, { stroke: THEME.muted }));
+    items.push(text(x, y, gainTexts[c], { size: 12, anchor: "middle", fill: THEME.dim }));
+  });
+  const lanes = Math.max(1, ...lane.map((l) => (l === null ? 1 : l + 1)));
+
+  const lengthTexts = lengths.map((l) => (l === "never" ? "never" : String(l)));
+  const downward = lengths.map((_, r) => r).reverse(); // the top of the grid first
+  const at = (r) => top + gridH - up.centres[r];
+  const kept = assignLanes(downward.map(at), downward.map(() => 12), 2, 1);
+  downward.forEach((r, i) => {
+    if (kept[i] === null) return;
+    if (up.toScale) items.push(line(left - 4, at(r), left, at(r), { stroke: THEME.muted }));
+    items.push(text(left - 10, at(r) + 4, lengthTexts[r], { size: 12, anchor: "end", fill: THEME.dim }));
+  });
+
+  const shift = (lanes - 1) * LANE;
+  items.push(text(left + gridW / 2, bottom + 44 + shift, "How much a killer gains", { size: 13, weight: 600, anchor: "middle" }));
+  items.push(text(left + gridW / 2, bottom + 61 + shift, "killerGain: the share of a victim\u2019s mass that its killer receives", { size: 10.5, anchor: "middle", fill: THEME.dim }));
+  items.push(text(20, top + gridH / 2, "How long partnerships last", { size: 13, weight: 600, anchor: "middle", rotate: -90 }));
+  items.push(text(36, top + gridH / 2, "configured mean, in seconds", { size: 10.5, anchor: "middle", rotate: -90, fill: THEME.dim }));
+  const ticks = { x: gains.map((value, c) => ({ value, at: left + across.centres[c] })), y: lengths.map((value, r) => ({ value, at: at(r) })) };
+  return { items, lanes, ticks };
+}
+
+/**
+ * `summary` is the API's sweep summary. Returns { scene, domain, cells, boundary, ticks }: the scene to draw, the range of the
+ * colours, where each cell is (for tests and for the page), the boundary's polylines in pixels, and where each value of each
+ * axis is.
  */
 export function heatmapScene({ summary, metric, showBoundary = false, opened = [], idPrefix = "heat" }) {
   const { sweep } = summary;
   const info = summary.metrics[metric];
-  const gains = sweep.axes.killerGain;
-  const lengths = sweep.axes.meanPartnershipSeconds;
-  const cols = gains.length;
-  const rows = lengths.length;
+  const layout = gridLayout(summary);
+  const { gains, lengths, cols, rows, left, top, gridW, gridH, across, up, rectAt } = layout;
   const domain = colorDomain(info, summary.cells, metric);
   const norm = (v) => (domain.hi > domain.lo ? clamp((v - domain.lo) / (domain.hi - domain.lo), 0, 1) : 0);
   const confidence = Math.round((summary.stats?.confidence ?? 0.95) * 100);
 
-  const cellW = clamp(Math.floor(620 / cols), 98, 168);
-  const cellH = clamp(Math.round(cellW * 0.68), 78, 112);
-  const left = 104;
-  const top = 16;
-  const right = 214;
-  const bottom = 100;
-  const gridW = cols * cellW;
-  const gridH = rows * cellH;
-  const width = left + gridW + right;
   const hatchId = `${idPrefix}-hatch`;
   const items = [];
   const name = TITLES[metric] ?? info.label;
@@ -65,7 +155,6 @@ export function heatmapScene({ summary, metric, showBoundary = false, opened = [
   const fills = [];
   const tops = [];
   const placed = [];
-  const cellAt = (c, r) => ({ x: left + c * cellW, y: top + (rows - 1 - r) * cellH });
   const cellOf = (g, l) => summary.cells.find((x) => x.killerGain === g && x.meanPartnership === l);
   let anyIncomplete = false;
   // from the top row down, which is the order a keyboard takes the cells in (the shortest length is the bottom row)
@@ -73,69 +162,65 @@ export function heatmapScene({ summary, metric, showBoundary = false, opened = [
     const l = lengths[r];
     gains.forEach((g, c) => {
       const cell = cellOf(g, l);
-      const { x, y } = cellAt(c, r);
+      const box = rectAt(c, r);
+      const { x, y, w, h } = box;
       const key = cell ? keyOf(cell) : `${g}:${l}`;
       const value = cell ? cellValue(cell, metric) : null;
       const status = cell ? cellStatus(cell) : "none";
       const fill = value ? viridis(norm(value.mean)) : THEME.panel3;
       const ink = value ? textOn(fill) : THEME.dim;
-      const cx = x + cellW / 2;
-      const under = [rect(x, y, cellW, cellH, { fill, stroke: THEME.bg, sw: 1 })];
+      const under = [rect(x, y, w, h, { fill, stroke: THEME.bg, sw: 1 })];
       if (status !== "complete") {
         anyIncomplete = true;
-        under.push(rect(x, y, cellW, cellH, { fill: `url(#${hatchId})` }));
-        under.push(rect(x + 1, y + 1, cellW - 2, cellH - 2, { stroke: "#ffffff", sw: 1.5, dash: "5 3", opacity: 0.85 }));
+        under.push(rect(x, y, w, h, { fill: `url(#${hatchId})` }));
+        under.push(rect(x + 1, y + 1, w - 2, h - 2, { stroke: "#ffffff", sw: 1.5, dash: "5 3", opacity: 0.85 }));
       }
       fills.push(group(under, { cell: key }));
 
       const outline = showBoundary ? { halo: ink === "#ffffff" ? THEME.bg : "#ffffff" } : {};
-      const over = [rect(x, y, cellW, cellH, { fill: "#000000", opacity: 0 })]; // takes the clicks, and is the focus ring's box
+      const over = [rect(x, y, w, h, { fill: "#000000", opacity: 0 })]; // takes the clicks, and is the focus ring's box
       if (value) {
-        over.push(text(cx, y + 26, formatMetric(info, value.mean), { size: 17, weight: 700, anchor: "middle", fill: ink, ...outline }));
-        over.push(text(cx, y + 43, value.n > 1 ? `[${formatMetric(info, value.lo)}, ${formatMetric(info, value.hi)}]` : "one seed", { size: 10.5, anchor: "middle", fill: ink, ...outline }));
-        over.push(text(cx, y + 58, seedsText(cell), { size: 10.5, anchor: "middle", fill: ink, italic: status !== "complete", ...outline }));
         const margin = cell ? cellMargin(cell) : null;
-        if (showBoundary && margin !== null) over.push(text(cx, y + 73, `margin ${formatSigned(margin, 2)}`, { size: 10, anchor: "middle", fill: ink, ...outline }));
+        const lines = [
+          { text: formatMetric(info, value.mean), size: 17, weight: 700, dy: 26 },
+          { text: value.n > 1 ? `[${formatMetric(info, value.lo)}, ${formatMetric(info, value.hi)}]` : "one seed", size: 10.5, dy: 43 },
+          { text: seedsText(cell), size: 10.5, dy: 58, italic: status !== "complete" },
+          ...(showBoundary && margin !== null ? [{ text: `margin ${formatSigned(margin, 2)}`, size: 10, dy: 73 }] : []),
+        ];
+        over.push(...cellText(lines, box, { fill: ink, ...outline }));
       } else {
-        over.push(text(cx, y + 28, "\u2013", { size: 17, weight: 700, anchor: "middle", fill: ink, ...outline }));
-        wrapText(cell ? seedsText(cell) : "not in this sweep", Math.floor((cellW - 12) / 5.6)).forEach((t, i) => over.push(text(cx, y + 46 + i * 13, t, { size: 10.5, anchor: "middle", fill: ink, italic: true, ...outline })));
+        const lines = [
+          { text: "\u2013", size: 17, weight: 700, dy: 28 },
+          ...wrapText(cell ? seedsText(cell) : "not in this sweep", Math.floor((w - 12) / 5.6)).map((t, i) => ({ text: t, size: 10.5, italic: true, dy: 46 + i * 13 })),
+        ];
+        over.push(...cellText(lines, box, { fill: ink, ...outline }, { turnable: false }));
       }
       const order = opened.indexOf(key);
       if (order !== -1) {
-        over.push(rect(x + 2, y + 2, cellW - 4, cellH - 4, { stroke: "#ffffff", sw: 3 }));
-        over.push(circle(x + 15, y + 15, 9, { fill: "#ffffff" }));
-        over.push(text(x + 15, y + 19, String.fromCharCode(65 + order), { size: 12, weight: 700, anchor: "middle", fill: THEME.bg }));
+        over.push(rect(x + 2, y + 2, w - 4, h - 4, { stroke: "#ffffff", sw: 3 }));
+        over.push(...badge(String.fromCharCode(65 + order), box));
       }
       const where = cell ? describeCell(summary, cell, metric) : `Killer gain ${g}, partnerships last ${formatSeconds(l)}: not in this sweep.`;
       const label = order === -1 ? where : `${where} Open as ${String.fromCharCode(65 + order)}.`;
       tops.push(group(over, { hit: cell ? { id: key, label } : undefined, title: label, cell: key }));
-      placed.push({ key, x, y, w: cellW, h: cellH });
+      placed.push({ key, x, y, w, h });
     });
   });
 
-  // ---- the predicted boundary: where w minus its threshold is zero, with straight lines between the centres of the cells
-  const grid = marginGrid(summary);
-  let squares = 0;
-  for (let r = 0; r + 1 < rows; r++) for (let c = 0; c + 1 < cols; c++) if ([grid[r][c], grid[r][c + 1], grid[r + 1][c], grid[r + 1][c + 1]].every((v) => v !== null)) squares++;
-  const toPixels = ([gx, gy]) => [left + (gx + 0.5) * cellW, top + (rows - 1 - gy + 0.5) * cellH];
-  const lines = contour(grid, 0).map((l) => l.map(toPixels));
+  // ---- the predicted boundary: where w, with w and M interpolated between the cells, meets its threshold
+  const { lines, squares } = showBoundary ? boundaryOf(summary) : { lines: [], squares: 0 };
+  const drawn = lines.map((l) => l.map(layout.point));
   items.push(...fills);
-  if (showBoundary) {
-    for (const l of lines) {
-      const d = polyline(l);
-      items.push(path(d, { stroke: THEME.bg, sw: 5.5, join: "round" }));
-      items.push(path(d, { stroke: BASELINE, sw: 2.4, dash: "7 4", join: "round" }));
-    }
+  for (const l of drawn) {
+    const d = polyline(l);
+    items.push(path(d, { stroke: THEME.bg, sw: 5.5, join: "round" }));
+    items.push(path(d, { stroke: BASELINE, sw: 2.4, dash: "7 4", join: "round" }));
   }
   items.push(...tops);
 
   // ---- axes
-  gains.forEach((g, c) => items.push(text(left + (c + 0.5) * cellW, top + gridH + 18, String(g), { size: 12, anchor: "middle", fill: THEME.dim })));
-  lengths.forEach((l, r) => items.push(text(left - 10, cellAt(0, r).y + cellH / 2 + 4, l === "never" ? "never" : String(l), { size: 12, anchor: "end", fill: THEME.dim })));
-  items.push(text(left + gridW / 2, top + gridH + 44, "How much a killer gains", { size: 13, weight: 600, anchor: "middle" }));
-  items.push(text(left + gridW / 2, top + gridH + 61, "killerGain: the share of a victim\u2019s mass that its killer receives", { size: 10.5, anchor: "middle", fill: THEME.dim }));
-  items.push(text(20, top + gridH / 2, "How long partnerships last", { size: 13, weight: 600, anchor: "middle", rotate: -90 }));
-  items.push(text(36, top + gridH / 2, "configured mean, in seconds", { size: 10.5, anchor: "middle", rotate: -90, fill: THEME.dim }));
+  const labelled = axes(layout);
+  items.push(...labelled.items);
 
   // ---- the colour bar
   const bx = left + gridW + 34;
@@ -178,15 +263,22 @@ export function heatmapScene({ summary, metric, showBoundary = false, opened = [
     ly += 14 + 12 * 2;
     for (const [i, l] of wrapText("margin: w minus its threshold, in each cell", 24).entries()) items.push(text(bx, ly + i * 12, l, { size: 10.5, fill: THEME.dim }));
     ly += 14 + 12;
-    const note = squares === 0 ? "needs theory values in four neighbouring cells" : lines.length === 0 ? "no crossing inside the grid" : "straight lines between cell centres";
+    const note = squares === 0 ? "needs theory values in four neighbouring cells" : drawn.length === 0 ? "no crossing inside the grid" : "w and M are interpolated between the cells";
     const noteLines = wrapText(note, 24);
     noteLines.forEach((l, i) => items.push(text(bx, ly + i * 12, l, { size: 10, fill: THEME.muted, italic: true })));
     ly += 12 * noteLines.length;
   }
-  const height = Math.max(top + gridH + bottom, ly + 12); // a small grid still has the whole key under its colour bar
+  const spaced = [across.toScale && "killerGain is to scale", up.toScale && "lengths are on a log scale"].filter(Boolean);
+  if (spaced.length) {
+    ly += 8;
+    const noteLines = wrapText(`${spaced.join(" and ")}: a cell reaches halfway to its neighbours`, 26);
+    noteLines.forEach((l, i) => items.push(text(bx, ly + i * 12, l, { size: 10, fill: THEME.muted, italic: true })));
+    ly += 12 * noteLines.length;
+  }
+  const height = Math.max(top + gridH + MARGIN.bottom + (labelled.lanes - 1) * LANE, ly + 12); // a small grid still has the whole key under its colour bar
 
   const scene = {
-    width,
+    width: left + gridW + MARGIN.right,
     height,
     title: `${name}, ${sweep.name}`,
     desc: `A grid of ${cols} by ${rows} cells. Across: how much a killer gains. Up: how long partnerships last. Colour and the number in each cell: ${info.label}, ${info.unit}.`,
@@ -194,5 +286,5 @@ export function heatmapScene({ summary, metric, showBoundary = false, opened = [
     heading,
     items,
   };
-  return { scene, domain, cells: placed, boundary: { shown: showBoundary, lines, squares } };
+  return { scene, domain, cells: placed, boundary: { shown: showBoundary, lines: drawn, squares }, ticks: labelled.ticks };
 }

@@ -5,7 +5,8 @@ import { describeCell } from "../src/lab/model.js";
 import { THEME, textOn, viridis } from "../src/lab/palette.js";
 import { formatMetric } from "../src/lab/scale.js";
 import { sceneTexts, toSvgString, withHeading } from "../src/lab/svg.js";
-import { makeSummary } from "./fixture.js";
+import { crossingsAlongRow, gainAt } from "../src/lab/boundary.js";
+import { makeSummary, withMeasured } from "./fixture.js";
 import { CONCLUSION_WORDS, pathPoints, wellFormed } from "./xml.js";
 
 const summary = makeSummary(); // 3 x 3 cells, 4 seeds planned and 3 finished in each
@@ -137,31 +138,99 @@ test("a rate is coloured over zero to a round number above its largest mean", ()
   assert.deepEqual(colorDomain({ scale: [0, 1] }, [], "x"), { lo: 0, hi: 1, fixed: true });
 });
 
-test("the predicted boundary is drawn only when asked, and where w minus its threshold is zero", () => {
+test("the predicted boundary is drawn only when asked", () => {
   assert.equal(top(heatmapScene({ summary, metric: "tftShare", showBoundary: false }).scene).filter((i) => i.t === "path").length, 0);
   const on = heatmapScene({ summary, metric: "tftShare", showBoundary: true });
   assert.ok(on.boundary.lines.length >= 1);
   assert.equal(on.boundary.squares, 4);
   assert.equal(top(on.scene).filter((i) => i.t === "path").length, on.boundary.lines.length * 2, "an outline and a dashed line for each");
+  const off = heatmapScene({ summary, metric: "tftShare", showBoundary: false });
+  assert.deepEqual(off.boundary, { shown: false, lines: [], squares: 0 });
+});
 
-  // a grid whose margin is -1 in the first column and +1 in the second: the line is vertical, halfway between the two columns' centres
-  const two = makeSummary({ gains: [0, 1], lengths: [15, 240] });
-  for (const cell of two.cells) cell.theory.margin = { value: cell.killerGain === 0 ? -1 : 1, lo: 0, hi: 0, n: 3 };
-  const r = heatmapScene({ summary: two, metric: "tftShare", showBoundary: true });
+// The real smoke sweep (npm run lab -- sweep --preset smoke, at commit ce73226, config ebfe457b7efe4763): two seeds, five
+// generations, the corners of the grid. What each cell measured, pooled over its seeds. The gifts' rules are the fixture's: 24 and 12.
+const SMOKE = {
+  "0:15": { w: 0.3779527559055118, mass: 349.1839751961672 },
+  "1:15": { w: 0.3952254641909814, mass: 362.50295931271006 },
+  "0:240": { w: 0.8187951807228916, mass: 371.5168624034034 },
+  "1:240": { w: 0.8142493638676844, mass: 351.50273403495515 },
+};
+const smoke = () => withMeasured(makeSummary({ gains: [0, 1], lengths: [15, 240] }), (g, l) => SMOKE[`${g}:${l}`]);
+
+// the two ends of the boundary's first line, the one higher on the page first
+const ends = (r) => {
+  const line = r.boundary.lines[0];
+  return [line[0], line.at(-1)].sort((p, q) => p[1] - q[1]);
+};
+
+// how far along from the first gain's place to the last gain's a pixel is, which for gains that are 0 and 1 is the gain itself
+const gainOfPixel = (r, x) => (x - r.ticks.x[0].at) / (r.ticks.x.at(-1).at - r.ticks.x[0].at);
+
+test("with the smoke data at 240 s the boundary crosses near killerGain 0.12, not 0.68", () => {
+  const s = smoke();
+  const r = heatmapScene({ summary: s, metric: "tftShare", showBoundary: true });
   assert.equal(r.boundary.lines.length, 1);
-  const [a, b] = r.boundary.lines[0];
-  const cell = (g, l) => r.cells.find((c) => c.key === `${g}:${l}`);
-  const midX = (cell(0, 15).x + cell(0, 15).w / 2 + cell(1, 15).x + cell(1, 15).w / 2) / 2;
-  assert.ok(Math.abs(a[0] - midX) < 1e-9 && Math.abs(b[0] - midX) < 1e-9, `${a[0]}, ${b[0]} against ${midX}`);
-  assert.ok(Math.abs(Math.abs(a[1] - b[1]) - cell(0, 15).h) < 1e-9, "from one row's centre to the next");
-  assert.deepEqual(pathPoints(top(r.scene).find((i) => i.t === "path").d).map(([x]) => Math.round(x * 100) / 100), [Math.round(midX * 100) / 100, Math.round(midX * 100) / 100]);
+  const [topEnd] = ends(r);
+  const topRow = r.ticks.y.find((t) => t.value === 240).at;
+  assert.ok(Math.abs(topEnd[1] - topRow) < 1e-9, "one end of the line is on the top row, which is the 240 s row");
+  const g = gainOfPixel(r, topEnd[0]);
+  assert.ok(Math.abs(g - 0.12) < 0.02, `crosses at killerGain ${g.toFixed(4)}`);
+  assert.ok(Math.abs(g - 0.68) > 0.5, "and not where a straight line through the margins at the two cells would put it");
 
-  // and it is nearer the cell whose margin is closer to zero
-  for (const cell_ of two.cells) cell_.theory.margin = { value: cell_.killerGain === 0 ? -1 : 3, lo: 0, hi: 0, n: 3 };
-  const [[[x]]] = heatmapScene({ summary: two, metric: "tftShare", showBoundary: true }).boundary.lines;
-  const first = cell(0, 15).x + cell(0, 15).w / 2;
-  const second = cell(1, 15).x + cell(1, 15).w / 2;
-  assert.ok(Math.abs(x - (first + (second - first) * 0.25)) < 1e-9, "a quarter of the way from -1 to 3");
+  // the margins at the two cells, which the cells say and which are not what is interpolated: they are +0.319 and -0.154
+  const margins = s.cells.filter((c) => c.meanPartnership === 240).map((c) => c.theory.margin.value);
+  assert.ok(margins[0] > 0 && margins[1] < 0);
+  assert.ok(Math.abs(margins[0] / (margins[0] - margins[1]) - 0.675) < 0.01, "(which would have given 0.67)");
+
+  // it is the row's own crossing, found from the measured numbers alone
+  const row = [SMOKE["0:240"], SMOKE["1:240"]];
+  const [crossing] = crossingsAlongRow({ gains: [0, 1], cells: row, benefit: 24, cost: 12, gainStep: s.boundary.gainStep });
+  assert.ok(Math.abs(g - crossing) < 1e-6, `${g} against ${crossing}`);
+});
+
+test("at 15 s the smoke data never reaches its threshold, so the line leaves the first column between the rows", () => {
+  const r = heatmapScene({ summary: smoke(), metric: "tftShare", showBoundary: true });
+  const [, bottomEnd] = ends(r);
+  assert.ok(Math.abs(bottomEnd[0] - r.ticks.x[0].at) < 1e-9, "on the first gain's place");
+  const [low, high] = [r.ticks.y.find((t) => t.value === 15).at, r.ticks.y.find((t) => t.value === 240).at];
+  assert.ok(bottomEnd[1] < low && bottomEnd[1] > high, "between the two rows' places");
+});
+
+test("on gains that are not evenly spaced the boundary is where its gain is on the axis, not where its cell is", () => {
+  // 0, 0.05 and 1: three cells in a row at 240 s, with w and M that bring w to its threshold between 0.05 and 1
+  const measured = { 0: { w: 0.82, mass: 370 }, 0.05: { w: 0.82, mass: 369 }, 1: { w: 0.81, mass: 351 } };
+  const s = withMeasured(makeSummary({ gains: [0, 0.05, 1], lengths: [15, 240] }), (g, l) => (l === 240 ? measured[g] : { w: 0.3, mass: 350 }));
+  const r = heatmapScene({ summary: s, metric: "tftShare", showBoundary: true });
+  const [crossing] = crossingsAlongRow({ gains: [0, 0.05, 1], cells: [measured[0], measured[0.05], measured[1]], benefit: 24, cost: 12, gainStep: s.boundary.gainStep });
+  assert.ok(crossing > 0.05 && crossing < 0.5, `${crossing}`);
+  const [topEnd] = ends(r);
+  const [x0, x1, x2] = r.ticks.x.map((t) => t.at);
+  assert.ok(Math.abs(topEnd[0] - (x0 + crossing * (x2 - x0))) < 0.01, `at ${topEnd[0]}, the gain ${crossing} on an axis from ${x0} (0) to ${x2} (1)`);
+  assert.ok(topEnd[0] > x1 && topEnd[0] < x1 + (x2 - x1) * 0.4, "so a little past the second cell's place, as 0.1 is a little past 0.05, and not halfway to the third");
+  assert.ok(Math.abs(gainAt([0, 0.05, 1], 1 + (topEnd[0] - x1) / (x2 - x1)) - crossing) < 0.01, "in proportion between the two places it is between");
+});
+
+test("the boundary at a length is where the interpolated w meets the threshold, with the longest partnerships at the top", () => {
+  // no mass to gain from, so the threshold is 1/2 whatever the gain, and a line where w is 1/2: w goes from 0.3 at 15 s to 0.9 at 60 s,
+  // so it is a third of the way from the 15 s row's place to the 60 s one's
+  const s = withMeasured(makeSummary({ gains: [0, 1], lengths: [15, 60, 240] }), (g, l) => ({ w: l === 15 ? 0.3 : 0.9, mass: 0 }));
+  const r = heatmapScene({ summary: s, metric: "tftShare", showBoundary: true });
+  const y = (l) => r.ticks.y.find((t) => t.value === l).at;
+  assert.equal(r.boundary.lines.length, 1);
+  const [a, b] = ends(r);
+  assert.ok(Math.abs(a[1] - b[1]) < 1e-9, "level, as the threshold does not depend on the gain");
+  assert.ok(Math.abs(a[1] - (y(15) + (y(60) - y(15)) / 3)) < 0.5, `${a[1]} for rows at ${y(15)} and ${y(60)}: a third of the way up from the shortest`);
+  assert.ok(y(15) > y(240), "(and the shortest is the bottom row)");
+});
+
+test("a summary that does not say how fine to look has no boundary rather than a wrong one", () => {
+  const s = smoke();
+  delete s.boundary.gainStep;
+  const r = heatmapScene({ summary: s, metric: "tftShare", showBoundary: true });
+  assert.deepEqual(r.boundary.lines, []);
+  assert.equal(r.boundary.squares, 0);
+  assert.doesNotThrow(() => toSvgString(r.scene));
 });
 
 test("the cell's colours are under the boundary, and its text and click target are over it, in an outline that keeps it readable", () => {
@@ -187,21 +256,6 @@ test("the cell's colours are under the boundary, and its text and click target a
   wellFormed(file);
 });
 
-test("the boundary is where the margin crosses zero, with the longest partnerships at the top", () => {
-  // three lengths: below zero at the shortest, above it from the middle one up, so the line is a quarter of the way from the bottom row's centre to the middle's
-  const s = makeSummary({ gains: [0, 1], lengths: [15, 60, 240] });
-  for (const cell of s.cells) cell.theory.margin = { value: cell.meanPartnership === 15 ? -1 : 3, lo: 0, hi: 0, n: 3 };
-  const r = heatmapScene({ summary: s, metric: "tftShare", showBoundary: true });
-  const cell = (g, l) => r.cells.find((c) => c.key === `${g}:${l}`);
-  const centreY = (key) => cell(...key.split(":")).y + cell(...key.split(":")).h / 2;
-  assert.equal(r.boundary.lines.length, 1);
-  const [a, b] = r.boundary.lines[0];
-  assert.ok(Math.abs(a[1] - b[1]) < 1e-9, "horizontal");
-  const want = centreY("0:15") - 0.25 * (centreY("0:15") - centreY("0:60"));
-  assert.ok(Math.abs(a[1] - want) < 1e-9, `${a[1]} against ${want}: nearer the bottom row, which is the shortest length`);
-  assert.ok(centreY("0:15") > centreY("0:240"), "(and the bottom row is the shortest)");
-});
-
 test("the neutral baseline is marked on the colour bar at its own value, and is the summary's", () => {
   for (const baseline of [0.25, 0.2]) {
     const s = structuredClone(summary);
@@ -219,14 +273,14 @@ test("with the boundary on, each cell says its margin, and the key says what the
   const cell = summary.cells.find((c) => c.killerGain === 0.5 && c.meanPartnership === 60);
   assert.ok(textsOf(groupFor(on, "0.5:60")).some((t) => t === `margin \u22120.${String(Math.abs(Math.round(cell.theory.margin.value * 100))).padStart(2, "0")}`), textsOf(groupFor(on, "0.5:60")).join("|"));
   assert.match(sentences(on), /predicted boundary: w equals its threshold/);
-  assert.match(sentences(on), /straight lines between cell centres/);
+  assert.match(sentences(on), /w and M are interpolated between the cells/, "and says what is interpolated, which is not the margin");
+  assert.doesNotMatch(sentences(on), /straight lines|margins? (is|are) interpolated/);
   const off = heatmapScene({ summary, metric: "tftShare" }).scene;
   assert.doesNotMatch(sentences(off), /predicted boundary|margin/);
   assert.match(sentences(on), /margin: w minus its threshold, in each cell/, "and the key says what a margin is");
   const none = makeSummary({ gains: [0, 1], lengths: [15, 240], finished: 0, partial: 0 });
   assert.match(sentences(heatmapScene({ summary: none, metric: "tftShare", showBoundary: true }).scene), /needs theory values in four neighbouring cells/);
-  const one = makeSummary({ gains: [0, 1], lengths: [15, 240] });
-  for (const c of one.cells) c.theory.margin = { value: 0.5, lo: 0, hi: 0, n: 3 };
+  const one = withMeasured(makeSummary({ gains: [0, 1], lengths: [15, 240] }), () => ({ w: 0.99, mass: 300 }));
   assert.match(sentences(heatmapScene({ summary: one, metric: "tftShare", showBoundary: true }).scene), /no crossing inside the grid/);
 });
 

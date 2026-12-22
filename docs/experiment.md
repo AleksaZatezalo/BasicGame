@@ -223,7 +223,11 @@ For each cell, from partnerships **that no BETRAYER took part in**, pooled over 
 - *M* is the mean mass at stake over all those exchanges;
 - the threshold is 1 − (*b* − *c*) / (*b* + *g M*), and the **margin** is *w* less the threshold. Its interval resamples seeds, adding up each seed's counts.
 
-The dashboard's boundary is where the margin is zero, drawn as straight lines between the cell centres. In a cell without a finite *M* or *w* the margin is missing and nothing is drawn through it.
+The dashboard's **predicted boundary** is where *w* equals its threshold, and it is not drawn through the cells' margins. The threshold is not a straight line in *g*, so a straight line between two cells' margins crosses zero in the wrong place. What it interpolates is what was measured: *w* and *M*, linearly between neighbouring cells (in *g* along the gains, and in the position between the lengths along the other axis). On a fine grid of *g* (`EXPERIMENT.stats.boundaryGainStep` apart, with `boundaryRowSteps` steps from one length to the next) it then works out the threshold from the interpolated *M* and that point's own *g*, and draws the line where *w* meets it. The margin that each cell shows is the cell's own, measured at its own *g*.
+
+With the smoke sweep's 240 s row the difference is large: at *g* = 0 the cell has *w* = 0.819 and *M* = 372 (margin +0.32), and at *g* = 1 *w* = 0.814 and *M* = 352 (margin −0.15). A straight line through the two margins crosses zero at *g* = 0.67; the threshold rises steeply at first and flattens, and interpolating *w* and *M* puts the crossing near *g* = 0.11.
+
+A square of four neighbouring cells needs a finite *w* and *M* in each of them; in a square where one is missing nothing is drawn. The axes of the heatmap are drawn to scale (*g* linearly, the partnership length by its logarithm, and "never" one step after the last length), and a cell is the stretch of the axis nearest to its value, so a position on the axis, the boundary's included, means the same wherever it is. Evenly spaced values give cells of one size.
 
 ## Reference
 
@@ -330,6 +334,8 @@ Every number below is in `shared/config.js`. Changing one starts a new configura
 | `EXPERIMENT.stats.bootstrapResamples` | 2000 | resamples of the seeds for each interval |
 | `EXPERIMENT.stats.bandResamples` | 500 | the same, for the many bands of the cell view |
 | `EXPERIMENT.stats.confidence` | 0.95 | the level of every interval |
+| `EXPERIMENT.stats.boundaryGainStep` | 0.005 | the predicted boundary is found on a grid of killerGain this fine |
+| `EXPERIMENT.stats.boundaryRowSteps` | 20 | and with this many steps from one partnership length to the next |
 | `EXPERIMENT.live.pollSeconds` | 5 | how often the page asks how far a running sweep has got |
 | `EXPERIMENT.live.detailRefreshSeconds` | 30 | the least time between two refreshes of the cells it shows |
 | `EXPERIMENT.live.idlePollFactor` | 6 | while no sweep runs the page asks this many times less often |

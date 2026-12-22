@@ -150,6 +150,10 @@ export const EXPERIMENT = deepFreeze({
     bootstrapResamples: 2000, // resamples of the seeds for each confidence interval
     bandResamples: 500, // the same, for the many per-generation bands of the cell view
     confidence: 0.95,
+    // The predicted boundary is found on a fine grid: w and M are interpolated between the cells and the threshold is worked out from
+    // them at every point. It is as fine as this along killerGain, and has this many steps from one partnership length to the next.
+    boundaryGainStep: 0.005,
+    boundaryRowSteps: 20,
   },
 
   // How the dashboard follows a sweep that is still running.

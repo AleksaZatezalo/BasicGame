@@ -10,7 +10,8 @@
     "./lock": "./src/lock.js",
     "./request": "./src/request.js",
     "./runner": "./src/runner.js",
-    "./store": "./src/store.js"
+    "./store": "./src/store.js",
+    "./theory": "./src/theory.js"
   },
   "scripts": {
     "test": "node --test \"test/*.test.js\"",

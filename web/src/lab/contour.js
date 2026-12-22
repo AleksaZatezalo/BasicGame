@@ -1,5 +1,5 @@
 // Contour lines by marching squares: where a grid of numbers crosses a level, with straight lines between the grid's points.
-// The predicted boundary on the heatmap is the contour of (w minus its threshold) at zero.
+// The predicted boundary on the heatmap (boundary.js) is the contour of (w minus its threshold) at zero, on a fine grid.
 
 /**
  * The line segments where `values` (rows of numbers; null for no value) crosses `level`, in grid coordinates:

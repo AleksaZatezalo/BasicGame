@@ -23,7 +23,6 @@ import {
   lengthCsv,
   lengthRows,
   lengthTable,
-  marginGrid,
   openCell,
   parseCellKey,
   pickSweep,
@@ -119,16 +118,6 @@ test("a cell is complete, partial or without a finished seed, and says how many 
   assert.equal(cellStatus({ seedsDone: 0, seedsPlanned: 0 }), "none", "no seeds planned is not complete");
   assert.equal(cellValue(cell, "tftShare").n, 3);
   assert.equal(cellValue({ metrics: {} }, "tftShare"), null);
-});
-
-test("the margin grid follows the axes: a row for each length, a column for each gain, and nothing where there is no theory", () => {
-  const grid = marginGrid(summary);
-  assert.equal(grid.length, 3);
-  assert.ok(grid.every((r) => r.length === 3));
-  for (const [r, l] of [15, 60, 240].entries()) for (const [c, g] of [0, 0.5, 1].entries()) assert.equal(grid[r][c], summary.cells.find((x) => x.killerGain === g && x.meanPartnership === l).theory.margin.value);
-  assert.ok(grid[0][0] < 0 && grid[2][0] > 0, "short partnerships and no gain below zero, long above");
-  const sparse = makeSummary({ skip: (g, l) => g === 1 && l === 240 });
-  assert.equal(marginGrid(sparse)[2][2], null);
 });
 
 test("a cell is described in words, with the numbers its colour and its text give", () => {

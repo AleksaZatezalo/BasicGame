@@ -278,6 +278,14 @@ test("a cell's detail says which generations are the tail and how its intervals 
   assert.deepEqual(d.stats, s.stats);
 });
 
+test("the summary says how fine to look for the predicted boundary, from the config, and not as part of how intervals were made", () => {
+  const { store } = build();
+  const s = sweepSummary(store, "synthetic", OPTIONS);
+  assert.deepEqual(s.boundary, { gainStep: EXPERIMENT.stats.boundaryGainStep, rowSteps: EXPERIMENT.stats.boundaryRowSteps });
+  assert.deepEqual(sweepSummary(store, "synthetic", { ...OPTIONS, boundaryGainStep: 0.1, boundaryRowSteps: 4 }).boundary, { gainStep: 0.1, rowSteps: 4 }, "the options override it, as for every other number here");
+  assert.equal("boundaryGainStep" in s.stats, false);
+});
+
 test("the history also shows the seeds that are still running, and says how many seeds each generation is from", () => {
   const { store } = build();
   const d = cellDetail(store, "synthetic", 1, 240, OPTIONS);

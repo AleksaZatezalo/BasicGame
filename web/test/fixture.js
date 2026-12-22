@@ -2,6 +2,7 @@
 // numbers are chosen so that the answers can be worked out by hand, and sent through the same JSON (Infinity as "never") as on the wire.
 import { cellDetail, sweepSummary } from "@arena/experiments/aggregate";
 import { LabStore } from "@arena/experiments/store";
+import { threshold } from "@arena/experiments/theory";
 
 export const NAMES = ["ALLC", "ALLD", "TFT", "BETRAYER"];
 export const POP = 100;
@@ -20,8 +21,11 @@ const PARTNERSHIP = {
 };
 
 // (a partnership's length is finite whatever the control says: it cannot outlast the generation)
+// A length that is not in the table has the shape of the one nearest it, in ratio.
+const shapeOf = (l) => PARTNERSHIP[l] ?? PARTNERSHIP[Object.keys(PARTNERSHIP).map(Number).filter(Number.isFinite).reduce((best, k) => (Math.abs(Math.log(k / l)) < Math.abs(Math.log(best / l)) ? k : best))];
+
 function partnerships(l) {
-  const { n, exch } = PARTNERSHIP[l];
+  const { n, exch } = shapeOf(l);
   return [
     { reason: "separation", betrayer: 0, n, durSum: n * (Number.isFinite(l) ? l * 0.4 : 90), exchSum: exch, massSum: exch * 200, massN: exch },
     { reason: "generation_end", betrayer: 0, n: 2, durSum: 400, exchSum: 8, massSum: 1600, massN: 8 },
@@ -88,4 +92,19 @@ export function makeSummary(storeOptions) {
 export function makeDetail(g, l, storeOptions) {
   const { store } = makeStore(storeOptions);
   return wire(cellDetail(store, "demo", g, l === "never" ? Infinity : l, options));
+}
+
+/**
+ * A copy of a summary in which each cell has the w and M that `measured(killerGain, meanPartnership)` gives ({ w, mass }), and the
+ * threshold and margin that follow from them, so that everything a cell says about its theory agrees.
+ */
+export function withMeasured(summary, measured) {
+  const copy = structuredClone(summary);
+  const { benefit, cost } = copy.sweep.rules;
+  for (const cell of copy.cells) {
+    const { w, mass } = measured(cell.killerGain, cell.meanPartnership);
+    const needed = threshold({ benefit, cost, killerGain: cell.killerGain, partnerMass: mass });
+    cell.theory = { ...cell.theory, w: { ...cell.theory.w, value: w }, partnerMass: mass, threshold: needed, margin: { ...cell.theory.margin, value: w - needed } };
+  }
+  return copy;
 }

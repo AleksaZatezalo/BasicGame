@@ -249,6 +249,7 @@ export function sweepSummary(store, sweepRef, options = {}) {
     baseline: 1 / sweep.strategies.length,
     tailGenerations: tail,
     stats: { tailFraction: opts.tailFraction, confidence: opts.confidence, resamples: opts.bootstrapResamples },
+    boundary: { gainStep: opts.boundaryGainStep, rowSteps: opts.boundaryRowSteps }, // how fine the dashboard looks for the predicted boundary
     metrics: METRICS,
     cells,
   };

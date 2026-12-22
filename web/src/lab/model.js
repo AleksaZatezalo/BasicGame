@@ -138,18 +138,6 @@ export function seedsText(cell) {
 /** The cell's w minus its threshold, or null if the theory has nothing for it. */
 export const cellMargin = (cell) => cell.theory?.margin?.value ?? null;
 
-/** The margin on a grid for the contour: rows follow the lengths and columns the gains, both in the order of the sweep's axes. */
-export function marginGrid(summary) {
-  const { killerGain: gains, meanPartnershipSeconds: lengths } = summary.sweep.axes;
-  return lengths.map((l) =>
-    gains.map((g) => {
-      const cell = summary.cells.find((c) => c.killerGain === g && c.meanPartnership === l);
-      const m = cell ? cellMargin(cell) : null;
-      return typeof m === "number" && Number.isFinite(m) ? m : null;
-    }),
-  );
-}
-
 /** A sentence for a cell that says everything its colour and its text say, for anyone who cannot see them. */
 export function describeCell(summary, cell, metric) {
   const info = summary.metrics[metric];
