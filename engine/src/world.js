@@ -1,4 +1,5 @@
 import { mulberry32, hash32 } from "./rng.js";
+import { Nearest } from "./nearest.js";
 
 const GRID = 300; // spatial hash bucket size for cell queries
 
@@ -56,6 +57,7 @@ export class World {
     this.grid = Array.from({ length: this.gridW * this.gridH }, () => []);
     this.gridDirty = true;
     this.maxRadius = 0;
+    this.nearest = null; // scratch space for views, made on first use
 
     this._seedFood();
   }
@@ -639,6 +641,35 @@ export class World {
     }
   }
 
+  // The pellets within r of (x, y), offered to `nearest` keyed by their squared distance from c. The same
+  // scan as _forPelletsNear, written out because a view makes it for every player at every decision.
+  _pelletsInSight(x, y, r, c, nearest, seen) {
+    const n = this.cfg.world.patches;
+    const px0 = clamp(Math.floor((x - r) / this.patchW), 0, n - 1);
+    const px1 = clamp(Math.floor((x + r) / this.patchW), 0, n - 1);
+    const py0 = clamp(Math.floor((y - r) / this.patchH), 0, n - 1);
+    const py1 = clamp(Math.floor((y + r) / this.patchH), 0, n - 1);
+    const r2 = r * r;
+    for (let py = py0; py <= py1; py++) {
+      for (let px = px0; px <= px1; px++) {
+        const patch = this.patches[py * n + px];
+        if (patch.pellets.size === 0) continue;
+        for (const p of patch.pellets.values()) {
+          const dx = p.x - x;
+          const dy = p.y - y;
+          if (dx * dx + dy * dy > r2) continue;
+          if (seen !== null) {
+            if (seen.has(p.id)) continue;
+            seen.add(p.id);
+          }
+          const ex = p.x - c.x;
+          const ey = p.y - c.y;
+          nearest.add(ex * ex + ey * ey, p.id, p);
+        }
+      }
+    }
+  }
+
   // ---- eating --------------------------------------------------------------------------------
 
   _resolveEating() {
@@ -833,37 +864,40 @@ export class World {
     const { vision } = this.cfg;
     const c = this.centroid(p);
 
-    const seen = new Map();
-    const pellets = new Map();
+    // Everything in sight of any of our cells, and of that the nearest to our centre. The nearest first,
+    // ties broken by id, at most maxBlobs others and maxFood pellets.
+    this.nearest ??= { blobs: new Nearest(vision.maxBlobs), food: new Nearest(vision.maxFood) };
+    const { blobs: nearBlobs, food: nearFood } = this.nearest;
+    nearBlobs.reset();
+    nearFood.reset();
+    const several = p.cells.length > 1; // only then can two of our cells see the same thing
+    const seenCells = several ? new Set() : null;
+    const seenPellets = several ? new Set() : null;
     for (const cell of p.cells) {
       const V = vision.base + vision.perRadius * this.radius(cell.mass);
       this._forCellsNear(cell.x, cell.y, V + this.maxRadius, (o) => {
-        if (o.player === p || seen.has(o.id)) return;
-        if (Math.hypot(o.x - cell.x, o.y - cell.y) - this.radius(o.mass) <= V) seen.set(o.id, o);
+        if (o.player === p || (seenCells !== null && seenCells.has(o.id))) return;
+        if (Math.hypot(o.x - cell.x, o.y - cell.y) - this.radius(o.mass) > V) return;
+        if (seenCells !== null) seenCells.add(o.id);
+        const dx = o.x - c.x;
+        const dy = o.y - c.y;
+        nearBlobs.add(dx * dx + dy * dy, o.id, o);
       });
-      this._forPelletsNear(cell.x, cell.y, V, (pel) => {
-        if (!pellets.has(pel.id)) pellets.set(pel.id, pel);
-      });
+      this._pelletsInSight(cell.x, cell.y, V, c, nearFood, seenPellets);
     }
 
-    const dist2 = (o) => (o.x - c.x) * (o.x - c.x) + (o.y - c.y) * (o.y - c.y);
-    const blobs = [...seen.values()]
-      .map((o) => ({ o, d: dist2(o) }))
-      .sort((a, b) => a.d - b.d || a.o.id - b.o.id)
-      .slice(0, vision.maxBlobs)
-      .map(({ o }) => ({
-        owner: o.player.pub,
-        x: r1(o.x),
-        y: r1(o.y),
-        mass: r1(o.mass),
-        vx: r1(o.vx),
-        vy: r1(o.vy),
-      }));
-    const food = [...pellets.values()]
-      .map((o) => ({ o, d: dist2(o) }))
-      .sort((a, b) => a.d - b.d || a.o.id - b.o.id)
-      .slice(0, vision.maxFood)
-      .map(({ o }) => ({ x: r1(o.x), y: r1(o.y), mass: o.mass }));
+    nearBlobs.finish();
+    nearFood.finish();
+    const blobs = new Array(nearBlobs.count);
+    for (let i = 0; i < blobs.length; i++) {
+      const o = nearBlobs.items[nearBlobs.order[i]];
+      blobs[i] = { owner: o.player.pub, x: r1(o.x), y: r1(o.y), mass: r1(o.mass), vx: r1(o.vx), vy: r1(o.vy) };
+    }
+    const food = new Array(nearFood.count);
+    for (let i = 0; i < food.length; i++) {
+      const o = nearFood.items[nearFood.order[i]];
+      food[i] = { x: r1(o.x), y: r1(o.y), mass: o.mass };
+    }
 
     // Others appear under the id they had when it happened. You always appear as you are now.
     const events = p.inbox.map((ev) => {
