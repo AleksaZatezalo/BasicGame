@@ -85,6 +85,17 @@ export const api = {
 
   docs: () => get('/api/docs'),
   examples: () => get('/api/examples'),
+
+  // The experiment's results, read-only. `ref` is a sweep's name or number; a partnership length that never ends is "never".
+  lab: {
+    sweeps: (options) => get('/api/lab/sweeps', options),
+    sweep: (ref, options) => get(`/api/lab/sweeps/${encodeURIComponent(ref)}`, options),
+    cell: (ref, killerGain, meanPartnership, options) =>
+      get(
+        `/api/lab/sweeps/${encodeURIComponent(ref)}/cell?killerGain=${encodeURIComponent(killerGain)}&meanPartnership=${encodeURIComponent(meanPartnership)}`,
+        options,
+      ),
+  },
 };
 
 // Docs and examples are static for the lifetime of the server: fetch once per page load.

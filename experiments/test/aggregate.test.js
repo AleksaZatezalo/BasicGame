@@ -268,6 +268,16 @@ test("a cell's history has each strategy's share generation by generation: the m
   for (let g = 0; g < GENERATIONS; g++) assert.ok(Math.abs(d.shares.reduce((s, x) => s + x.series[g].mean, 0) - 1) < 1e-9, "shares add up to one");
 });
 
+test("a cell's detail says which generations are the tail and how its intervals were made, as the summary does", () => {
+  const { store } = build();
+  const d = cellDetail(store, "synthetic", 0, 240, OPTIONS);
+  const s = sweepSummary(store, "synthetic", OPTIONS);
+  assert.equal(d.tailGenerations, 2);
+  assert.equal(d.tailGenerations, s.tailGenerations);
+  assert.deepEqual(d.stats, { tailFraction: 0.25, confidence: 0.95, resamples: 600 });
+  assert.deepEqual(d.stats, s.stats);
+});
+
 test("the history also shows the seeds that are still running, and says how many seeds each generation is from", () => {
   const { store } = build();
   const d = cellDetail(store, "synthetic", 1, 240, OPTIONS);

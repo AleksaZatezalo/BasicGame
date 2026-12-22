@@ -385,6 +385,8 @@ export function cellDetail(store, sweepRef, killerGain, meanPartnership, options
     sweep,
     cell: { killerGain, meanPartnership },
     baseline: 1 / K,
+    tailGenerations: tailLength(sweep.generations, opts.tailFraction),
+    stats: { tailFraction: opts.tailFraction, confidence: opts.confidence, resamples: opts.bootstrapResamples },
     seeds: runs.map((r) => ({ seed: r.seed, completed: r.completed, generations: r.generations, done: r.completed >= r.generations })),
     shares,
     giftShare,

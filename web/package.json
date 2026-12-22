@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test \"test/*.test.js\""
   },
   "dependencies": {
     "@codemirror/lang-python": "^6.2.1",
@@ -19,6 +20,7 @@
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@arena/experiments": "*",
     "@vitejs/plugin-react": "^6.3.1",
     "vite": "^8.4.5"
   }

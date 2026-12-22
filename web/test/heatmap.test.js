@@ -1,0 +1,304 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { colorDomain, heatmapScene } from "../src/lab/heatmap.js";
+import { describeCell } from "../src/lab/model.js";
+import { THEME, textOn, viridis } from "../src/lab/palette.js";
+import { formatMetric } from "../src/lab/scale.js";
+import { sceneTexts, toSvgString, withHeading } from "../src/lab/svg.js";
+import { makeSummary } from "./fixture.js";
+import { CONCLUSION_WORDS, pathPoints, wellFormed } from "./xml.js";
+
+const summary = makeSummary(); // 3 x 3 cells, 4 seeds planned and 3 finished in each
+const complete = makeSummary({ seeds: 3, finished: 3, partial: 0 });
+const groups = (scene) => scene.items.filter((i) => i.t === "g" && i.hit);
+const groupFor = (scene, key) => groups(scene).find((g) => g.hit.id === key);
+const textsOf = (g) => g.items.filter((i) => i.t === "text").map((i) => i.text);
+// a cell's colour and marks are a layer of their own, under the boundary; its text and click target are over it
+const underFor = (scene, key) => scene.items.find((i) => i.t === "g" && !i.hit && i.cell === key);
+const fillOf = (scene, key) => underFor(scene, key).items[0].fill;
+const top = (scene) => scene.items.filter((i) => i.t !== "g");
+// The key wraps its sentences over several lines of text, so they are read joined
+const sentences = (scene) => sceneTexts(scene).join(" ");
+
+test("one cell for every pair of values: gains across, lengths up, the longest at the top", () => {
+  const { scene, cells } = heatmapScene({ summary, metric: "tftShare" });
+  assert.equal(groups(scene).length, 9);
+  const at = (g, l) => cells.find((c) => c.key === `${g}:${l}`);
+  assert.ok(at(0, 15).x < at(0.5, 15).x && at(0.5, 15).x < at(1, 15).x, "the gain grows to the right");
+  assert.ok(at(0, 15).y > at(0, 60).y && at(0, 60).y > at(0, 240).y, "and the length upwards");
+  assert.equal(at(0, 15).x, at(0, 240).x);
+  assert.equal(at(0, 15).y - at(0, 60).y, at(0, 15).h);
+  for (const c of cells) assert.ok(c.x >= 0 && c.y >= 0 && c.x + c.w <= scene.width && c.y + c.h <= scene.height);
+  const labelsAt = scene.items.filter((i) => i.t === "text");
+  for (const g of [0, 0.5, 1]) assert.ok(labelsAt.some((t) => t.text === String(g) && Math.abs(t.x - (at(g, 15).x + at(g, 15).w / 2)) < 1e-9), `a label for gain ${g}, centred under its column`);
+  for (const l of [15, 60, 240]) assert.ok(labelsAt.some((t) => t.text === String(l) && t.anchor === "end"), `a label for length ${l}`);
+  assert.ok(labelsAt.some((t) => t.text === "How much a killer gains"));
+  assert.ok(labelsAt.some((t) => t.text === "How long partnerships last"));
+  assert.ok(labelsAt.some((t) => /configured mean, in seconds/.test(t.text)), "with its unit");
+});
+
+test("a cell is coloured by its mean on viridis, over a fixed 0 to 1 for a share, and its text is readable on that colour", () => {
+  const { scene, domain } = heatmapScene({ summary, metric: "tftShare" });
+  assert.deepEqual(domain, { lo: 0, hi: 1, fixed: true });
+  for (const cell of summary.cells) {
+    const key = `${cell.killerGain}:${cell.meanPartnership}`;
+    const g = groupFor(scene, key);
+    const want = viridis(cell.metrics.tftShare.mean);
+    assert.equal(fillOf(scene, key), want, `cell ${key}`);
+    const value = g.items.find((i) => i.t === "text");
+    assert.equal(value.text, formatMetric(summary.metrics.tftShare, cell.metrics.tftShare.mean));
+    assert.equal(value.fill, textOn(want));
+  }
+  const colours = new Set(summary.cells.map((c) => viridis(c.metrics.tftShare.mean)));
+  assert.ok(colours.size >= 5, "the fixture's cells differ, and so do their colours");
+});
+
+test("each cell shows its value, its interval and how many seeds it is from", () => {
+  const { scene } = heatmapScene({ summary: complete, metric: "tftShare" });
+  const cell = complete.cells.find((c) => c.killerGain === 0.5 && c.meanPartnership === 60);
+  const texts = textsOf(groupFor(scene, "0.5:60"));
+  const f = (x) => formatMetric(complete.metrics.tftShare, x);
+  assert.deepEqual(texts, [f(cell.metrics.tftShare.mean), `[${f(cell.metrics.tftShare.lo)}, ${f(cell.metrics.tftShare.hi)}]`, "3 seeds"]);
+});
+
+test("a cell that is not complete is marked by hatching, a dashed outline and its count, never only by colour", () => {
+  const partial = heatmapScene({ summary, metric: "tftShare" }).scene;
+  const done = heatmapScene({ summary: complete, metric: "tftShare" }).scene;
+  const g = groupFor(partial, "0:15");
+  const under = underFor(partial, "0:15");
+  assert.ok(under.items.some((i) => i.t === "rect" && i.fill === "url(#heat-hatch)"), "hatched");
+  assert.ok(under.items.some((i) => i.t === "rect" && i.dash), "outlined with dashes");
+  assert.ok(textsOf(g).includes("3 of 4 seeds"), "says how many");
+  assert.ok(g.items.find((i) => i.t === "text" && i.text === "3 of 4 seeds").italic);
+  assert.deepEqual(partial.defs.map((d) => d.id), ["heat-hatch"]);
+  for (const key of done.items.filter((i) => i.t === "g" && !i.hit).map((i) => i.cell)) {
+    assert.ok(!underFor(done, key).items.some((i) => (i.t === "rect" && i.fill === "url(#heat-hatch)") || i.dash), "complete cells have neither");
+  }
+  assert.match(sentences(partial), /fewer seeds have finished than are planned/, "and the key says what it means");
+  assert.doesNotMatch(sentences(done), /fewer seeds/, "which a complete grid does not need");
+});
+
+test("a cell with no finished seed has no value, no colour from the scale, and says where it stands", () => {
+  const sparse = makeSummary({ skip: (g, l) => g === 1 && l === 240 });
+  const { scene } = heatmapScene({ summary: sparse, metric: "tftShare" });
+  const g = groupFor(scene, "1:240");
+  assert.equal(fillOf(scene, "1:240"), THEME.panel3);
+  assert.deepEqual(textsOf(g), ["\u2013", "not started"]);
+  assert.ok(underFor(scene, "1:240").items.some((i) => i.fill === "url(#heat-hatch)"));
+  assert.match(g.hit.label, /no seed has finished \(not started\)/);
+  const running = makeSummary({ finished: 0, partial: 2 });
+  const [run] = groups(heatmapScene({ summary: running, metric: "tftShare" }).scene);
+  assert.ok(textsOf(run).join(" ").includes("none finished,"), textsOf(run).join("|"));
+});
+
+test("cells that are open are outlined and lettered in the order they were opened", () => {
+  const { scene } = heatmapScene({ summary, metric: "tftShare", opened: ["0.5:60", "1:240"] });
+  const letters = (key) => groupFor(scene, key).items.filter((i) => i.t === "text" && /^[AB]$/.test(i.text)).map((i) => i.text);
+  assert.deepEqual(letters("0.5:60"), ["A"]);
+  assert.deepEqual(letters("1:240"), ["B"]);
+  assert.deepEqual(letters("0:15"), []);
+  assert.ok(groupFor(scene, "0.5:60").items.some((i) => i.t === "rect" && i.sw === 3), "with a heavy outline, over the boundary and the text");
+  assert.match(groupFor(scene, "0.5:60").hit.label, / Open as A\.$/, "and for anyone who cannot see the outline, the label says so");
+  assert.match(groupFor(scene, "1:240").hit.label, / Open as B\.$/);
+  assert.doesNotMatch(groupFor(scene, "0:15").hit.label, /Open as/);
+});
+
+test("every cell can be reached by keyboard and says everything its colour and text do", () => {
+  const { scene } = heatmapScene({ summary, metric: "tftShare" });
+  for (const cell of summary.cells) {
+    const g = groupFor(scene, `${cell.killerGain}:${cell.meanPartnership}`);
+    assert.equal(g.hit.label, describeCell(summary, cell, "tftShare"));
+    assert.equal(g.title, g.hit.label, "and it is the tooltip as well");
+  }
+  assert.match(groupFor(scene, "0.5:60").hit.label, /^Killer gain 0\.5, partnerships last 60 s: TFT share 0\.\d{3}, 95% interval 0\.\d{3} to 0\.\d{3}, from 3 of 4 seeds, not complete\. w minus its threshold \u22120\.\d{3}\.$/);
+});
+
+test("the colour bar has the neutral baseline marked for a share, and none for a rate", () => {
+  const shares = heatmapScene({ summary, metric: "tftShare" }).scene;
+  const rate = heatmapScene({ summary, metric: "giftRate" });
+  const t = (scene) => sceneTexts(scene);
+  assert.ok(t(shares).includes("neutral baseline"));
+  assert.ok(t(shares).includes("0.25"));
+  assert.ok(!t(rate.scene).includes("neutral baseline"));
+  const bar = shares.items.filter((i) => i.t === "rect" && i.w === 16 && i.fill);
+  assert.ok(bar.length >= 60, "drawn as slices, which an exported file needs no gradient for");
+  assert.equal(bar[0].fill, viridis(1 - 0.5 / bar.length), "the top is the high end");
+  assert.equal(bar.at(-1).fill, viridis(0.5 / bar.length));
+  assert.ok(t(shares).includes("share of the population"), "and its unit is written");
+});
+
+test("a rate is coloured over zero to a round number above its largest mean", () => {
+  const { domain } = heatmapScene({ summary, metric: "giftRate" });
+  const max = Math.max(...summary.cells.map((c) => c.metrics.giftRate.mean));
+  assert.equal(domain.fixed, false);
+  assert.equal(domain.lo, 0);
+  assert.ok(domain.hi >= max && domain.hi <= 1.5 * max + 1e-9, `${domain.hi} for a largest mean of ${max}`);
+  assert.deepEqual(colorDomain(undefined, [], "x"), { lo: 0, hi: 1, fixed: false }, "with nothing to go on, 0 to 1");
+  assert.deepEqual(colorDomain({ scale: [0, 1] }, [], "x"), { lo: 0, hi: 1, fixed: true });
+});
+
+test("the predicted boundary is drawn only when asked, and where w minus its threshold is zero", () => {
+  assert.equal(top(heatmapScene({ summary, metric: "tftShare", showBoundary: false }).scene).filter((i) => i.t === "path").length, 0);
+  const on = heatmapScene({ summary, metric: "tftShare", showBoundary: true });
+  assert.ok(on.boundary.lines.length >= 1);
+  assert.equal(on.boundary.squares, 4);
+  assert.equal(top(on.scene).filter((i) => i.t === "path").length, on.boundary.lines.length * 2, "an outline and a dashed line for each");
+
+  // a grid whose margin is -1 in the first column and +1 in the second: the line is vertical, halfway between the two columns' centres
+  const two = makeSummary({ gains: [0, 1], lengths: [15, 240] });
+  for (const cell of two.cells) cell.theory.margin = { value: cell.killerGain === 0 ? -1 : 1, lo: 0, hi: 0, n: 3 };
+  const r = heatmapScene({ summary: two, metric: "tftShare", showBoundary: true });
+  assert.equal(r.boundary.lines.length, 1);
+  const [a, b] = r.boundary.lines[0];
+  const cell = (g, l) => r.cells.find((c) => c.key === `${g}:${l}`);
+  const midX = (cell(0, 15).x + cell(0, 15).w / 2 + cell(1, 15).x + cell(1, 15).w / 2) / 2;
+  assert.ok(Math.abs(a[0] - midX) < 1e-9 && Math.abs(b[0] - midX) < 1e-9, `${a[0]}, ${b[0]} against ${midX}`);
+  assert.ok(Math.abs(Math.abs(a[1] - b[1]) - cell(0, 15).h) < 1e-9, "from one row's centre to the next");
+  assert.deepEqual(pathPoints(top(r.scene).find((i) => i.t === "path").d).map(([x]) => Math.round(x * 100) / 100), [Math.round(midX * 100) / 100, Math.round(midX * 100) / 100]);
+
+  // and it is nearer the cell whose margin is closer to zero
+  for (const cell_ of two.cells) cell_.theory.margin = { value: cell_.killerGain === 0 ? -1 : 3, lo: 0, hi: 0, n: 3 };
+  const [[[x]]] = heatmapScene({ summary: two, metric: "tftShare", showBoundary: true }).boundary.lines;
+  const first = cell(0, 15).x + cell(0, 15).w / 2;
+  const second = cell(1, 15).x + cell(1, 15).w / 2;
+  assert.ok(Math.abs(x - (first + (second - first) * 0.25)) < 1e-9, "a quarter of the way from -1 to 3");
+});
+
+test("the cell's colours are under the boundary, and its text and click target are over it, in an outline that keeps it readable", () => {
+  const on = heatmapScene({ summary, metric: "tftShare", showBoundary: true }).scene;
+  const off = heatmapScene({ summary, metric: "tftShare", showBoundary: false }).scene;
+  const at = (scene, pred) => scene.items.findIndex(pred);
+  const lastFill = on.items.map((i, k) => (i.t === "g" && !i.hit && i.cell ? k : -1)).filter((k) => k >= 0).at(-1);
+  const firstLine = at(on, (i) => i.t === "path");
+  const firstTop = at(on, (i) => i.t === "g" && i.hit);
+  assert.ok(lastFill < firstLine && firstLine < firstTop, "colours, then the line, then the cells' text");
+  const g = groupFor(on, "0.5:60");
+  const target = g.items[0];
+  const cell = heatmapScene({ summary, metric: "tftShare", showBoundary: true }).cells.find((c) => c.key === "0.5:60");
+  assert.deepEqual([target.t, target.x, target.y, target.w, target.h, target.opacity], ["rect", cell.x, cell.y, cell.w, cell.h, 0], "an invisible rectangle over the whole cell takes the clicks");
+  assert.notEqual(target.fill, "none", "and is painted, which is what makes it take them");
+  const withText = g.items.filter((i) => i.t === "text");
+  assert.ok(withText.length >= 4 && withText.every((t) => typeof t.halo === "string"), "with the boundary on, every piece of text has an outline");
+  for (const t of withText) assert.notEqual(t.halo, t.fill, "in the colour the text is not");
+  assert.ok(groupFor(off, "0.5:60").items.filter((i) => i.t === "text").every((t) => t.halo === undefined), "and with it off, none");
+  const file = toSvgString(on);
+  assert.match(file, /paint-order="stroke"/);
+  assert.match(file, /stroke-linejoin="round"/);
+  wellFormed(file);
+});
+
+test("the boundary is where the margin crosses zero, with the longest partnerships at the top", () => {
+  // three lengths: below zero at the shortest, above it from the middle one up, so the line is a quarter of the way from the bottom row's centre to the middle's
+  const s = makeSummary({ gains: [0, 1], lengths: [15, 60, 240] });
+  for (const cell of s.cells) cell.theory.margin = { value: cell.meanPartnership === 15 ? -1 : 3, lo: 0, hi: 0, n: 3 };
+  const r = heatmapScene({ summary: s, metric: "tftShare", showBoundary: true });
+  const cell = (g, l) => r.cells.find((c) => c.key === `${g}:${l}`);
+  const centreY = (key) => cell(...key.split(":")).y + cell(...key.split(":")).h / 2;
+  assert.equal(r.boundary.lines.length, 1);
+  const [a, b] = r.boundary.lines[0];
+  assert.ok(Math.abs(a[1] - b[1]) < 1e-9, "horizontal");
+  const want = centreY("0:15") - 0.25 * (centreY("0:15") - centreY("0:60"));
+  assert.ok(Math.abs(a[1] - want) < 1e-9, `${a[1]} against ${want}: nearer the bottom row, which is the shortest length`);
+  assert.ok(centreY("0:15") > centreY("0:240"), "(and the bottom row is the shortest)");
+});
+
+test("the neutral baseline is marked on the colour bar at its own value, and is the summary's", () => {
+  for (const baseline of [0.25, 0.2]) {
+    const s = structuredClone(summary);
+    s.baseline = baseline;
+    const { scene } = heatmapScene({ summary: s, metric: "tftShare" });
+    const bar = scene.items.find((i) => i.t === "rect" && i.stroke === "#34415a" && i.w === 16);
+    const mark = scene.items.find((i) => i.t === "line" && i.sw === 2.2);
+    assert.ok(Math.abs(mark.y1 - (bar.y + bar.h * (1 - baseline))) < 1e-9, `${baseline}: ${mark.y1} on a bar from ${bar.y} to ${bar.y + bar.h}`);
+    assert.ok(scene.items.some((i) => i.t === "text" && i.text === String(baseline)), "with its value written");
+  }
+});
+
+test("with the boundary on, each cell says its margin, and the key says what the line is, or why there is none", () => {
+  const on = heatmapScene({ summary, metric: "tftShare", showBoundary: true }).scene;
+  const cell = summary.cells.find((c) => c.killerGain === 0.5 && c.meanPartnership === 60);
+  assert.ok(textsOf(groupFor(on, "0.5:60")).some((t) => t === `margin \u22120.${String(Math.abs(Math.round(cell.theory.margin.value * 100))).padStart(2, "0")}`), textsOf(groupFor(on, "0.5:60")).join("|"));
+  assert.match(sentences(on), /predicted boundary: w equals its threshold/);
+  assert.match(sentences(on), /straight lines between cell centres/);
+  const off = heatmapScene({ summary, metric: "tftShare" }).scene;
+  assert.doesNotMatch(sentences(off), /predicted boundary|margin/);
+  assert.match(sentences(on), /margin: w minus its threshold, in each cell/, "and the key says what a margin is");
+  const none = makeSummary({ gains: [0, 1], lengths: [15, 240], finished: 0, partial: 0 });
+  assert.match(sentences(heatmapScene({ summary: none, metric: "tftShare", showBoundary: true }).scene), /needs theory values in four neighbouring cells/);
+  const one = makeSummary({ gains: [0, 1], lengths: [15, 240] });
+  for (const c of one.cells) c.theory.margin = { value: 0.5, lo: 0, hi: 0, n: 3 };
+  assert.match(sentences(heatmapScene({ summary: one, metric: "tftShare", showBoundary: true }).scene), /no crossing inside the grid/);
+});
+
+test("a partnership length of never is a row like any other", () => {
+  const s = makeSummary({ lengths: [15, 240, Infinity] });
+  assert.equal(s.sweep.axes.meanPartnershipSeconds[2], "never");
+  const { scene, cells } = heatmapScene({ summary: s, metric: "tftShare" });
+  assert.equal(groups(scene).length, 9);
+  assert.ok(cells.some((c) => c.key === "0:never"));
+  assert.ok(scene.items.some((i) => i.t === "text" && i.text === "never" && i.anchor === "end"));
+  assert.match(groupFor(scene, "0:never").hit.label, /partnerships last never/);
+});
+
+// How far a piece of text reaches, with a generous width for each letter
+const reach = (t) => {
+  const w = t.text.length * (t.size ?? 11) * 0.6 * (t.weight >= 600 ? 1.1 : 1);
+  if (t.rotate) return { x0: t.x - (t.size ?? 11), x1: t.x + (t.size ?? 11), y0: t.y - w / (t.anchor === "middle" ? 2 : 1), y1: t.y + w / 2 };
+  const x0 = t.anchor === "middle" ? t.x - w / 2 : t.anchor === "end" ? t.x - w : t.x;
+  return { x0, x1: x0 + w, y0: t.y - (t.size ?? 11), y1: t.y + 3 };
+};
+
+test("everything drawn is inside the scene, the key under a small grid and its longest line included", () => {
+  const grids = [
+    makeSummary({ gains: [0, 1], lengths: [15, 240] }),
+    makeSummary({ gains: [0, 1], lengths: [15, 240], skip: (g, l) => g === 1 && l === 240 }),
+    summary,
+    makeSummary({ gains: [0, 0.25, 0.5, 0.75, 1], lengths: [15, 30, 60, 120, 240] }),
+    makeSummary({ gains: [0, 0.5, 1], lengths: [15, 60, Infinity] }),
+  ];
+  for (const s of grids) {
+    for (const metric of Object.keys(s.metrics)) {
+      for (const showBoundary of [false, true]) {
+        const { scene } = heatmapScene({ summary: s, metric, showBoundary, opened: ["0:15"] });
+        const walk = (items) => items.flatMap((i) => (i.t === "g" ? walk(i.items) : [i]));
+        for (const t of walk(scene.items).filter((i) => i.t === "text")) {
+          const r = reach(t);
+          const where = `${s.sweep.axes.killerGain.length}x${s.sweep.axes.meanPartnershipSeconds.length} ${metric} boundary=${showBoundary}: "${t.text}" reaches x ${r.x0.toFixed(0)}..${r.x1.toFixed(0)}, y ${r.y0.toFixed(0)}..${r.y1.toFixed(0)} in ${scene.width} x ${scene.height}`;
+          assert.ok(r.x0 >= -1 && r.x1 <= scene.width + 1, where);
+          assert.ok(r.y0 >= -1 && r.y1 <= scene.height + 1, where);
+        }
+      }
+    }
+  }
+});
+
+test("the scene reads without conclusions, for every metric, and its file is well formed with its heading above it", () => {
+  for (const metric of Object.keys(summary.metrics)) {
+    for (const showBoundary of [false, true]) {
+      const { scene } = heatmapScene({ summary, metric, showBoundary, opened: ["0:15"] });
+      for (const t of [...sceneTexts(scene), scene.heading.title, scene.heading.subtitle]) assert.ok(!CONCLUSION_WORDS.test(t), `"${t}"`);
+      const file = toSvgString(withHeading(scene));
+      wellFormed(file);
+      assert.ok(file.includes(`<title>`), metric);
+    }
+  }
+  const { scene } = heatmapScene({ summary, metric: "tftShare" });
+  assert.equal(scene.heading.title, "Reciprocity survival: mean TFT share over the last 2 of 8 generations");
+  assert.match(scene.heading.subtitle, /^share of the population\. Each cell is the mean over the seeds that have finished, with a 95% bootstrap interval over seeds\.$/);
+  const titled = withHeading(scene);
+  assert.ok(titled.height > scene.height);
+  assert.equal(titled.items.at(-1).t, "g", "the chart itself is moved down as one group");
+  assert.ok(titled.items.at(-1).dy > 0);
+  assert.ok(sceneTexts(titled).includes("Reciprocity survival: mean TFT share over the last 2 of 8 generations"));
+  assert.equal(withHeading({ width: 1, height: 1, items: [] }).items.length, 0, "no heading, no change");
+  assert.match(heatmapScene({ summary, metric: "betrayalRate" }).scene.heading.title, /^Betrayal rate: mean over the last 2 of 8 generations$/);
+});
+
+test("the cells are the same whichever metric is shown, and only their numbers and colours change", () => {
+  const a = heatmapScene({ summary, metric: "tftShare" });
+  const b = heatmapScene({ summary, metric: "meanFitness" });
+  assert.deepEqual(a.cells, b.cells);
+  const fills = (r) => groups(r.scene).map((g) => fillOf(r.scene, g.hit.id));
+  assert.notDeepEqual(fills(a), fills(b));
+  assert.equal(a.scene.width, b.scene.width);
+});

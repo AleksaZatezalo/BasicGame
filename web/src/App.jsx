@@ -14,10 +14,11 @@ import LeaderboardPage from './pages/LeaderboardPage.jsx';
 import LifePage from './pages/LifePage.jsx';
 import LivesPage from './pages/LivesPage.jsx';
 
-// The editor and the markdown renderer are heavy: load them on demand.
+// The editor, the markdown renderer and the lab's charts are heavy: load them on demand.
 const PlayPage = lazy(() => import('./pages/PlayPage.jsx'));
 const DocsPage = lazy(() => import('./pages/DocsPage.jsx'));
 const ExamplePage = lazy(() => import('./pages/ExamplePage.jsx'));
+const LabPage = lazy(() => import('./pages/LabPage.jsx'));
 
 class ErrorBoundary extends Component {
   state = { error: null };
@@ -96,6 +97,7 @@ export default function App() {
             <Route path="play" element={<PlayPage />} />
             <Route path="leaderboard" element={<LeaderboardPage />} />
             <Route path="dashboard" element={<DashboardPage />} />
+            <Route path="lab" element={<LabPage />} />
             <Route path="lives" element={<LivesPage />} />
             <Route path="lives/:id" element={<LifePage />} />
             <Route path="docs" element={<DocsLayout />}>

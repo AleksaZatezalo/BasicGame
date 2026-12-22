@@ -156,6 +156,7 @@ export const EXPERIMENT = deepFreeze({
   live: {
     pollSeconds: 5, // how often the page asks how far a sweep has got while it is active
     detailRefreshSeconds: 30, // and the least time between two refreshes of the cells it is showing
+    idlePollFactor: 6, // while no sweep is running the page asks this many times less often
     rateWindowSeconds: 600, // the throughput, and so the time remaining, is taken over this long
     activeSeconds: 120, // a sweep that has stored nothing for this long is not running
   },
