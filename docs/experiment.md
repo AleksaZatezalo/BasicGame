@@ -336,6 +336,23 @@ Every number below is in `shared/config.js`. Changing one starts a new configura
 | `EXPERIMENT.live.rateWindowSeconds` | 600 | throughput, and so the time left, is taken over this long |
 | `EXPERIMENT.live.activeSeconds` | 120 | a sweep that has stored nothing for this long is not running |
 
+#### Running a sweep from the website (`EXPERIMENT.control`)
+
+These limits apply to a sweep started from the website, and the settings say how the process the server starts behaves. The command line has none of the limits. None of it changes what a run simulates, so none of it is part of a sweep's config or its hash.
+
+| Parameter | Value | Meaning |
+|---|---|---|
+| `EXPERIMENT.control.nameLength` | 40 | the longest name a sweep started from the website may have |
+| `EXPERIMENT.control.maxSeeds` | 100 | seeds per cell |
+| `EXPERIMENT.control.maxGenerations` | 1000 | generations per run |
+| `EXPERIMENT.control.maxAxisValues` | 9 | values on one axis of a sweep with axes of its own |
+| `EXPERIMENT.control.maxTotalGenerations` | 300000 | runs times generations, in one sweep (every preset fits) |
+| `EXPERIMENT.control.spareCores` | 2 | a sweep uses every core but this many, unless told how many processes to use |
+| `EXPERIMENT.control.startSeconds` | 20 | how long the website waits for the runner to say that it has started |
+| `EXPERIMENT.control.stopSeconds` | 15 | how long a runner has to stop once asked to, before it is ended by force |
+| `EXPERIMENT.control.logLines` | 200 | lines of the runner's output that the website keeps |
+| `EXPERIMENT.control.niceness` | 10 | 0 to 19: how far the runner and its workers give way to the arena on the same machine |
+
 ### Reproducing a result
 
 - A generation is a function of its labels, the config, the seed and its number. A run is stored generation by generation with its checkpoint, so stopping and resuming changes nothing, and the same sweep on one process or many stores the same numbers (both are tested).

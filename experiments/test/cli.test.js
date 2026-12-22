@@ -1,7 +1,7 @@
 // The command line, run as a user would run it, with a database of its own.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -83,4 +83,27 @@ test("the database is where $LAB_DB_PATH says when --db is not given, and axes c
   assert.equal(json.sweep.name, "custom");
   assert.deepEqual(json.cells.map((c) => c.meanPartnership), [15, 15, "never", "never"]);
   assert.match((await exec(["status", "--name", "nothing"], { LAB_DB_PATH: other })).stdout, /no sweep called nothing/);
+});
+
+test("a sweep will not start while another holds the results file, takes the file over once that has gone, and leaves no lock behind", { timeout: 60_000 }, async () => {
+  const locked = path.join(dir, "locked.db");
+  const helper = new URL("./lock-runner.js", import.meta.url).pathname;
+  const holder = spawn(process.execPath, [helper, locked, "60000"], { stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    await new Promise((resolve) => holder.stdout.once("data", resolve));
+    const refused = await exec(["sweep", "--preset", "smoke", "--seeds", "1", "--generations", "1", "--db", locked]);
+    assert.equal(refused.code, 2);
+    assert.match(refused.stderr, new RegExp(`already running on these results \\("from ${holder.pid}"\\) \\(started from the test, process ${holder.pid}`));
+    assert.match(refused.stderr, /If none is, delete .*locked\.db\.lock/);
+    assert.equal(fs.existsSync(locked), false, "nothing was made");
+  } finally {
+    holder.kill("SIGKILL");
+    await new Promise((resolve) => (holder.exitCode !== null || holder.signalCode !== null ? resolve() : holder.once("exit", resolve)));
+  }
+  const ran = await exec(["sweep", "--preset", "smoke", "--seeds", "1", "--generations", "1", "--procs", "4", "--db", locked]);
+  assert.equal(ran.code, 0, ran.stderr);
+  assert.equal(fs.existsSync(`${locked}.lock`), false, "the lock is let go when the sweep is done");
+  const failing = await exec(["sweep", "--preset", "smoke", "--seeds", "2", "--generations", "1", "--db", locked]);
+  assert.equal(failing.code, 2, "a sweep that cannot continue says so");
+  assert.equal(fs.existsSync(`${locked}.lock`), false, "and lets the lock go then too");
 });

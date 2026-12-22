@@ -4,6 +4,7 @@
 import { fork } from "node:child_process";
 import { EXPERIMENT } from "@arena/shared";
 import { listSweeps, METRICS, sweepSummary } from "./aggregate.js";
+import { acquireLock, LockHeld } from "./lock.js";
 import { initialLabels } from "./population.js";
 import { defaultDbPath, openStore } from "./store.js";
 import { defaultProcs, planSweep, runSweep, simulationPart } from "./sweep.js";
@@ -71,7 +72,16 @@ async function sweep(flags) {
       : null;
   const plan = planSweep({ preset: flags.preset ?? null, name: flags.name ?? flags.preset ?? null, seeds: integer(flags, "seeds"), generations: integer(flags, "generations"), axes });
   const procs = integer(flags, "procs") ?? defaultProcs();
-  const store = openStore(flags.db ?? defaultDbPath());
+  const dbPath = flags.db ?? defaultDbPath();
+  // One sweep at a time on a results file, whether it was started here or from the website.
+  let lock;
+  try {
+    lock = acquireLock(dbPath, { via: "command line", sweep: plan.name });
+  } catch (e) {
+    if (!(e instanceof LockHeld)) throw e;
+    console.error(`error: ${e.message} If none is, delete ${e.file}.`);
+    return 2;
+  }
   const abort = new AbortController();
   let interrupts = 0;
   process.on("SIGINT", () => {
@@ -82,20 +92,26 @@ async function sweep(flags) {
   });
   const t0 = Date.now();
   let lastStatus = 0;
-  const result = await runSweep({
-    store,
-    plan,
-    procs,
-    signal: abort.signal,
-    log: (line) => console.log(line),
-    onGenerationStored: () => {
-      if (Date.now() - lastStatus < 30000) return;
-      lastStatus = Date.now();
-      const p = listSweeps(store).find((s) => s.name === plan.name).progress;
-      console.log(`  ${p.generationsDone}/${p.generationsTotal} generations, ${p.runsDone}/${p.runs} runs done${p.secondsRemaining ? `, about ${duration(p.secondsRemaining)} to go` : ""}`);
-    },
-  });
-  store.close();
+  let result;
+  const store = openStore(dbPath);
+  try {
+    result = await runSweep({
+      store,
+      plan,
+      procs,
+      signal: abort.signal,
+      log: (line) => console.log(line),
+      onGenerationStored: () => {
+        if (Date.now() - lastStatus < 30000) return;
+        lastStatus = Date.now();
+        const p = listSweeps(store).find((s) => s.name === plan.name).progress;
+        console.log(`  ${p.generationsDone}/${p.generationsTotal} generations, ${p.runsDone}/${p.runs} runs done${p.secondsRemaining ? `, about ${duration(p.secondsRemaining)} to go` : ""}`);
+      },
+    });
+  } finally {
+    store.close();
+    lock.release();
+  }
   console.log(`${result.aborted ? "stopped" : "finished"} after ${duration((Date.now() - t0) / 1000)}: ${result.finished} runs completed in this session${result.failed.length ? `, ${result.failed.length} failed` : ""}`);
   for (const f of result.failed) console.error(`  failed: killerGain ${f.killerGain}, meanPartnership ${f.meanPartnership}, seed ${f.seed}: ${f.message}`);
   return result.failed.length > 0 ? 1 : result.aborted ? 130 : 0;

@@ -173,4 +173,19 @@ export const EXPERIMENT = deepFreeze({
       full: { axes: "grid", seeds: 30, generations: 200 },
     },
   },
+
+  // What a sweep started from the website may ask for, and how the runner that the server starts behaves. The command line
+  // has none of these limits. Nothing here changes what a run simulates, so none of it is part of a sweep's config.
+  control: {
+    nameLength: 40, // the longest name a sweep started from the website may have
+    maxSeeds: 100, // per cell
+    maxGenerations: 1000, // per run
+    maxAxisValues: 9, // values on one axis of a sweep with axes of its own
+    maxTotalGenerations: 300000, // runs times generations, in one sweep (every preset fits)
+    spareCores: 2, // a sweep uses every core but this many, unless told how many processes to use
+    startSeconds: 20, // how long the website waits for the runner to say that it has started
+    stopSeconds: 15, // how long a runner has to stop once asked to, before it is ended by force
+    logLines: 200, // lines of the runner's output that the website keeps
+    niceness: 10, // 0 to 19: how far the runner and its workers give way to the arena on the same machine
+  },
 });

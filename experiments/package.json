@@ -7,6 +7,9 @@
   "exports": {
     ".": "./src/index.js",
     "./aggregate": "./src/aggregate.js",
+    "./lock": "./src/lock.js",
+    "./request": "./src/request.js",
+    "./runner": "./src/runner.js",
     "./store": "./src/store.js"
   },
   "scripts": {

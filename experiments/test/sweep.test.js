@@ -70,7 +70,7 @@ test("the strategies are kept as an ordered list, and their order is part of wha
   const sim = simulationPart();
   assert.deepEqual(sim.strategies.map((s) => s.name), Object.keys(EXPERIMENT.strategies));
   assert.deepEqual(sim.strategies[3], { name: "BETRAYER", give: "reciprocate", kill: "partners" });
-  assert.equal("stats" in sim || "sweep" in sim || "live" in sim, false, "how results are read is not part of what is simulated");
+  assert.equal("stats" in sim || "sweep" in sim || "live" in sim || "control" in sim, false, "how results are read and requested is not part of what is simulated");
   const reversed = { ...TINY, strategies: Object.fromEntries(Object.entries(TINY.strategies).reverse()) };
   assert.notEqual(tiny("t").hash, tiny("t", { experiment: reversed }).hash, "another order of the labels is another experiment");
 });
@@ -87,6 +87,7 @@ test("a sweep's hash changes with anything that changes what it simulates, and w
   assert.notEqual(changed({ engine: { ...ENGINE, eject: { ...ENGINE.eject, giftCost: 13 } } }), base.hash);
   assert.notEqual(changed({ axes: { killerGain: [0, 0.5], meanPartnershipSeconds: [10, Infinity] } }), base.hash);
   assert.equal(changed({ experiment: { ...TINY, stats: { ...TINY.stats, bootstrapResamples: 5 }, live: { ...TINY.live, pollSeconds: 1 } } }), base.hash, "the settings for reading results are not part of the simulation");
+  assert.equal(changed({ experiment: { ...TINY, control: { ...TINY.control, maxSeeds: 5, nameLength: 9, niceness: 0, stopSeconds: 1 } } }), base.hash, "nor are the limits on what the website may ask for, or how its runner behaves");
   assert.equal(hashOf(base.config), base.hash);
 });
 

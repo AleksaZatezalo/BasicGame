@@ -4,33 +4,31 @@
 // a sweep is identified by its name, and refuses to continue if its config is not the one it was made with.
 
 import { fork } from "node:child_process";
-import os from "node:os";
 import { CONFIG, EXPERIMENT } from "@arena/shared";
 import { engineConfigFor, strategiesToArray } from "./evolution.js";
 import { initialLabels } from "./population.js";
+import { defaultProcs, presetAxes } from "./presets.js";
 import { gitInfo, hashOf } from "./store.js";
 
+export { defaultProcs, presetAxes };
 export const SCHEMA = 1;
 
 const plain = (value) => JSON.parse(JSON.stringify(value, (k, v) => (typeof v === "number" && !Number.isFinite(v) ? `${v}` : v)), (k, v) => (v === "Infinity" ? Infinity : v === "-Infinity" ? -Infinity : v));
 
-/** The part of EXPERIMENT that decides what a run does: the rest only says how results are read and shown. */
+/** The part of EXPERIMENT that decides what a run does: the rest only says how results are read, shown and requested. */
 export function simulationPart(experiment = EXPERIMENT) {
-  const { stats, sweep, live, strategies, ...rest } = experiment;
+  const { stats, sweep, live, control, strategies, ...rest } = experiment;
   return { ...plain(rest), strategies: strategiesToArray(plain(strategies)) };
 }
-
-const corners = (values) => (values.length <= 2 ? [...values] : [values[0], values[values.length - 1]]);
 
 /**
  * The plan for a sweep: its axes, seeds and generations from a preset (with any of them overridden), and every run it
  * needs. Seeds are 1..seeds. `axes` overrides the grid with { killerGain: [...], meanPartnershipSeconds: [...] }.
  */
 export function planSweep({ preset = null, name = preset, seeds = null, generations = null, axes = null, engine = CONFIG, experiment = EXPERIMENT } = {}) {
-  const p = preset === null ? null : experiment.sweep.presets[preset];
+  const p = preset === null ? null : Object.hasOwn(experiment.sweep.presets, preset) ? experiment.sweep.presets[preset] : null;
   if (preset !== null && !p) throw new Error(`no preset called ${preset}: the presets are ${Object.keys(experiment.sweep.presets).join(", ")}`);
-  const grid = experiment.sweep.grid;
-  const chosen = axes ?? (p ? (p.axes === "corners" ? { killerGain: corners(grid.killerGain), meanPartnershipSeconds: corners(grid.meanPartnershipSeconds) } : { killerGain: [...grid.killerGain], meanPartnershipSeconds: [...grid.meanPartnershipSeconds] }) : null);
+  const chosen = axes ?? (p ? presetAxes(preset, experiment) : null);
   if (!chosen) throw new Error("a sweep needs a preset or its own axes");
   const nSeeds = seeds ?? p?.seeds;
   const nGenerations = generations ?? p?.generations;
@@ -57,8 +55,6 @@ export function planSweep({ preset = null, name = preset, seeds = null, generati
   }
   return { name, preset, config, hash: hashOf(config), runs };
 }
-
-export const defaultProcs = () => Math.max(1, os.availableParallelism() - 2);
 
 /**
  * Run (or resume) a sweep in `procs` worker processes. Resolves with
