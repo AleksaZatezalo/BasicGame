@@ -70,6 +70,7 @@ test("the strategies are kept as an ordered list, and their order is part of wha
   const sim = simulationPart();
   assert.deepEqual(sim.strategies.map((s) => s.name), Object.keys(EXPERIMENT.strategies));
   assert.deepEqual(sim.strategies[3], { name: "BETRAYER", give: "reciprocate", kill: "partners" });
+  assert.deepEqual(sim.strategies[4], { name: "PREDATOR", give: "never", kill: "anyone" });
   assert.equal("stats" in sim || "sweep" in sim || "live" in sim || "control" in sim, false, "how results are read and requested is not part of what is simulated");
   const reversed = { ...TINY, strategies: Object.fromEntries(Object.entries(TINY.strategies).reverse()) };
   assert.notEqual(tiny("t").hash, tiny("t", { experiment: reversed }).hash, "another order of the labels is another experiment");
@@ -119,7 +120,7 @@ test("a sweep run in parallel stores exactly what each run gives when it is play
   const a = dump(store);
   assert.equal(a.runs.length, 8);
   assert.ok(a.runs.every((r) => r.completed === 3));
-  assert.equal(a.strategies.length, 8 * 3 * 4);
+  assert.equal(a.strategies.length, 8 * 3 * Object.keys(EXPERIMENT.strategies).length, "a row for each strategy in each generation of each run");
   assert.deepEqual(a, dump(serial));
   assert.ok(a.partnerships.length > 0 && a.strategies.some((s) => s.gifts_given > 0), "the tiny worlds were lively enough for the comparison to mean something");
 });

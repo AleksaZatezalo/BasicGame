@@ -14,6 +14,7 @@ const ALLC = 0;
 const ALLD = 1;
 const TFT = 2;
 const BETRAYER = 3;
+const PREDATOR = 4;
 
 // A world that is only a table of masses, and a recorder to feed events to by hand.
 function scene(labelsById, masses = {}) {
@@ -85,7 +86,7 @@ test("a gift is counted for the giver, and its worth for the one who took it", (
   assert.equal(r[ALLD].giftIncome, 2 * CONFIG.eject.giftBenefit);
   assert.equal(r[TFT].ejects, 1);
   assert.equal(r[ALLC].ejects, 1);
-  assert.deepEqual(r.map((x) => x.count), [1, 1, 1, 0]);
+  assert.deepEqual(r.map((x) => x.count), [1, 1, 1, 0, 0]);
 });
 
 test("a gift in each direction makes an exchange, and the first exchange starts the partnership", () => {
@@ -172,6 +173,20 @@ test("eating someone who was not a partner is a kill and not a betrayal", () => 
   assert.equal(r.strategies[BETRAYER].kills, 1);
   assert.equal(r.strategies[BETRAYER].betrayals, 0);
   assert.deepEqual(r.partnerships, []);
+});
+
+test("a PREDATOR's kills are kills and income, never betrayals: it gives nothing, so it has no partner to betray", () => {
+  const s = scene({ 1: PREDATOR, 2: TFT, 3: ALLC });
+  trade(s, 2, 3, [10]);
+  s.eat(15, 1, 3, { gain: 80 }); // it eats a player who had a partner
+  s.eat(18, 1, 2, { gain: 90 });
+  const r = s.finish(60);
+  assert.deepEqual([r.strategies[PREDATOR].kills, r.strategies[PREDATOR].betrayals, r.strategies[PREDATOR].killIncome], [2, 0, 170]);
+  assert.deepEqual([r.strategies[TFT].deaths, r.strategies[ALLC].deaths, r.strategies[PREDATOR].deaths], [1, 1, 0]);
+  assert.deepEqual(r.strategies[PREDATOR].giftsGiven, 0);
+  const k = byKey(r);
+  assert.equal(k["killed:0"].n, 1, "the partnership of the two it ate ended as killed, by a third party");
+  assert.equal(Object.keys(k).length, 1);
 });
 
 test("a partner eaten by a third party ends the partnership as killed, and the third party betrayed no one", () => {
@@ -344,6 +359,37 @@ test("on a real generation the recorder's totals agree with the world's own even
     assert.ok(p.durSum >= 0 && p.massN === p.exchSum);
     if (p.betrayer === 0) assert.notEqual(p.reason, "betrayal", "without a BETRAYER no one is betrayed");
   }
+});
+
+test("on a real generation a PREDATOR eats, gives nothing and is in no partnership, and what it eats is a kill and not a betrayal", () => {
+  const engineConfig = engineConfigFor({ killerGain: 1, meanPartnershipSeconds: Infinity }, { ...CONFIG, world: { ...CONFIG.world, width: 700, height: 700, patches: 7 } });
+  const experiment = { ...EXPERIMENT, population: 30, generationSeconds: 60 };
+  const strategies = strategyList(experiment);
+  // no BETRAYER here, so every partnership that is marked as having a killer in it would be one a PREDATOR was in
+  const labels = Array.from({ length: 30 }, (_, i) => [ALLC, TFT, PREDATOR][i % 3]);
+  const rec = new GenerationRecorder({ strategies, timeoutSeconds: experiment.timeoutSeconds, tickRate: engineConfig.tickRate });
+  const raw = { kills: 0 };
+  const observer = {
+    start: (...args) => rec.start(...args),
+    afterStep: (...args) => rec.afterStep(...args),
+    finish: (...args) => rec.finish(...args),
+    onEvent(ev) {
+      if (ev.type === "eaten" && ev.kill) raw.kills++;
+      rec.onEvent(ev);
+    },
+  };
+  runGeneration({ labels, seed: 8, generation: 0, engineConfig, experiment, strategies, observer });
+  const r = rec.result();
+  const p = r.strategies[PREDATOR];
+  assert.ok(p.kills >= 5, `${p.kills} kills: the world was too quiet to test anything`);
+  assert.equal(p.giftsGiven, 0);
+  assert.equal(p.betrayals, 0, "a kill of anyone is a kill");
+  assert.ok(p.killIncome > 0);
+  assert.equal(r.strategies[ALLC].kills + r.strategies[TFT].kills, 0);
+  assert.equal(p.kills, raw.kills, "every kill in the world was a PREDATOR's");
+  assert.ok(r.partnerships.length > 0 && r.partnerships.every((x) => x.betrayer === 0), "partnerships are all between ALLC and TFT");
+  assert.ok(r.partnerships.some((x) => x.reason === "killed"), "and a PREDATOR ended some of them by eating a partner");
+  assert.equal(r.partnerships.filter((x) => x.reason === "betrayal").length, 0);
 });
 
 test("a recorded run is a pure function of the seed: recording changes nothing and repeats exactly", () => {

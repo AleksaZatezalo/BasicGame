@@ -6,7 +6,7 @@ import { THEME, textOn, viridis } from "../src/lab/palette.js";
 import { formatMetric } from "../src/lab/scale.js";
 import { sceneTexts, toSvgString, withHeading } from "../src/lab/svg.js";
 import { crossingsAlongRow, gainAt } from "../src/lab/boundary.js";
-import { makeSummary, withMeasured } from "./fixture.js";
+import { NAMES_WITH_PREDATOR, makeSummary, withMeasured } from "./fixture.js";
 import { CONCLUSION_WORDS, pathPoints, wellFormed } from "./xml.js";
 
 const summary = makeSummary(); // 3 x 3 cells, 4 seeds planned and 3 finished in each
@@ -266,6 +266,27 @@ test("the neutral baseline is marked on the colour bar at its own value, and is 
     assert.ok(Math.abs(mark.y1 - (bar.y + bar.h * (1 - baseline))) < 1e-9, `${baseline}: ${mark.y1} on a bar from ${bar.y} to ${bar.y + bar.h}`);
     assert.ok(scene.items.some((i) => i.t === "text" && i.text === String(baseline)), "with its value written");
   }
+});
+
+test("with five strategies the baseline is 0.20, and the colour bar's 0.25 tick gives way to its label rather than lie on it", () => {
+  const five = makeSummary({ names: NAMES_WITH_PREDATOR });
+  assert.equal(five.baseline, 0.2, "one in five, from the number of strategies the sweep was made with");
+  const { scene } = heatmapScene({ summary: five, metric: "tftShare" });
+  const bar = scene.items.find((i) => i.t === "rect" && i.stroke === "#34415a" && i.w === 16);
+  const labels = scene.items.filter((i) => i.t === "text" && i.x > bar.x + bar.w && i.y >= bar.y - 12 && i.y <= bar.y + bar.h + 12);
+  const written = labels.map((t) => t.text);
+  assert.deepEqual(written.filter((t) => /^[01]?\.?\d*$/.test(t)).sort(), ["0", "0.2", "0.5", "0.75", "1"], "0.25 is left out: it is 5% of the bar from 0.2, a dozen pixels");
+  assert.ok(written.includes("neutral baseline"));
+  const mark = scene.items.find((i) => i.t === "line" && i.sw === 2.2);
+  assert.ok(Math.abs(mark.y1 - (bar.y + bar.h * 0.8)) < 1e-9, "the mark is a fifth of the way up");
+  for (const a of labels) for (const b of labels) if (a !== b) assert.ok(Math.abs(a.y - b.y) >= 10 || Math.abs(a.x - b.x) > 60, `"${a.text}" and "${b.text}" are ${Math.abs(a.y - b.y).toFixed(1)} apart`);
+
+  // the four-strategy sweeps of before have their quarter, where the tick is the mark
+  const four = heatmapScene({ summary, metric: "tftShare" }).scene;
+  const fourBar = four.items.find((i) => i.t === "rect" && i.stroke === "#34415a" && i.w === 16);
+  const fourLabels = four.items.filter((i) => i.t === "text" && i.x > fourBar.x + fourBar.w && i.y >= fourBar.y - 12 && i.y <= fourBar.y + fourBar.h + 12).map((t) => t.text);
+  assert.equal(fourLabels.filter((t) => t === "0.25").length, 1, "once, as the baseline's");
+  for (const t of ["0", "0.5", "0.75", "1"]) assert.ok(fourLabels.includes(t), t);
 });
 
 test("with the boundary on, each cell says its margin, and the key says what the line is, or why there is none", () => {

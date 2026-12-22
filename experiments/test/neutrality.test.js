@@ -39,6 +39,10 @@ test("four labels that behave alike are paid alike: no label is systematically f
   // Identical labels cannot differ in a way that depends on which label they are: also with no gifts and no kills at all.
   const quiet = labelDeviations(withStrategies({ A: { give: "never", kill: "never" }, B: { give: "never", kill: "never" }, C: { give: "never", kill: "never" }, D: { give: "never", kill: "never" } }), 30);
   for (const [k, s] of quiet.entries()) assert.ok(Math.abs(s.z) < 4, `label ${k} (foragers): z = ${s.z.toFixed(2)}`);
+  // and with every label eating anyone it can: who is prey must not depend on which label it carries
+  const HUNTER = { give: "never", kill: "anyone" };
+  const hunters = labelDeviations(withStrategies({ A: HUNTER, B: HUNTER, C: HUNTER, D: HUNTER }), 30);
+  for (const [k, s] of hunters.entries()) assert.ok(Math.abs(s.z) < 4, `label ${k} (hunters): z = ${s.z.toFixed(2)}`);
 });
 
 test("the same check does find a label that is really paid differently (so a pass above means something)", () => {

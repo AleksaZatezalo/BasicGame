@@ -24,7 +24,7 @@ export class GenerationRecorder {
     this.timeout = timeoutSeconds;
     this.dt = 1 / tickRate;
     const K = strategies.length;
-    this.betrayer = strategies.map(([, b]) => b.kill !== "never"); // strategies that eat partners
+    this.betrayer = strategies.map(([, b]) => b.kill !== "never"); // strategies that may eat a partner (one that gives nothing is never in a partnership)
     const zeros = () => new Array(K).fill(0);
     this.s = {
       count: zeros(),

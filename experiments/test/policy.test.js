@@ -1,4 +1,4 @@
-// The four strategies' routine, tested two ways: on hand-made views, where one rule can be checked
+// The strategies' routine, tested two ways: on hand-made views, where one rule can be checked
 // at a time, and in the real engine, where gifts have to land and ejects have to happen.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -242,12 +242,65 @@ test("BETRAYER eats a partner only when it is heavy enough, never a stranger, an
   assert.deepEqual(nobody.spare, ["z"], "a stranger is never prey, however small");
 });
 
-test("only BETRAYER ever leaves a player unspared: the others promise not to eat anyone", () => {
+test("PREDATOR eats anyone it is heavy enough to eat, partner or stranger, the nearest first, and spares only those it cannot", () => {
+  const eat = CONFIG.eat.massRatio;
+  const lightEnough = 200 / eat; // the heaviest cell that a player of 200 can eat
+  const stranger = blobAt("near", IN_REACH, { mass: lightEnough - 1, angle: 0.5 });
+  const farther = blobAt("far", 200, { mass: 50, angle: 2 });
+  const tooHeavy = blobAt("heavy", 100, { mass: lightEnough + 1, angle: 4 });
+  const a = agent("PREDATOR");
+  const hunt = a.decide(view({ t: 10, blobs: [stranger, tooHeavy, farther] }));
+  near(hunt.move, 0.5, 1e-9, "straight at the nearest one it can eat, which is a stranger");
+  assert.equal(hunt.eject, undefined, "and it gives nothing");
+  assert.deepEqual(hunt.spare, ["heavy"], "everyone it could eat is left unspared, the one it cannot is promised safe");
+
+  // the one it chases is the nearest of those it can eat, not the nearest of all
+  const skip = agent("PREDATOR").decide(view({ t: 10, blobs: [tooHeavy, farther, stranger] }));
+  near(skip.move, 2, 1e-9, "the list comes nearest first, so the first it can eat is the target");
+
+  // masses in a view are to a tenth: 166.6 is light enough for 200 to eat (1.2 x 166.6 = 199.92) and 166.7 is not (200.04)
+  const edge = agent("PREDATOR");
+  assert.deepEqual(edge.decide(view({ t: 10, blobs: [blobAt("e", IN_REACH, { mass: 166.6 })] })).spare, []);
+  assert.deepEqual(edge.decide(view({ t: 10.2, blobs: [blobAt("e", IN_REACH, { mass: 166.7 })] })).spare, ["e"]);
+
+  // a partner is no different: for BETRAYER the partner is the only prey, and for PREDATOR it is prey like anyone
+  const partner = agent("PREDATOR");
+  befriend(partner, "x", 100);
+  assert.deepEqual(partner.decide(view({ t: 105, blobs: [blobAt("x", IN_REACH, { mass: 100 }), blobAt("y", 300, { mass: 100, angle: 2 })] })).spare, []);
+  // and it is the stranger a BETRAYER does not touch
+  const betrayer = agent("BETRAYER").decide(view({ t: 10, blobs: [stranger, farther] }));
+  assert.deepEqual(betrayer.spare, ["near", "far"], "a BETRAYER leaves strangers alone, however small");
+  assert.notEqual(betrayer.move, hunt.move);
+
+  // nothing to eat in sight: it forages like everyone
+  const food = agent("PREDATOR").decide(view({ t: 10, blobs: [tooHeavy], food: [{ x: ME.x, y: ME.y + 200, mass: 1 }] }));
+  near(food.move, Math.PI / 2, 1e-9);
+
+  // a cell that can eat it, close, comes first: it runs from that and does not chase the light cell below it
+  const threat = blobAt("big", 40, { mass: 200 * eat + 1, angle: 0 });
+  const prey = blobAt("small", 100, { mass: 50, angle: Math.PI / 2 });
+  const chased = agent("PREDATOR").decide(view({ t: 10, blobs: [threat, prey] }));
+  assert.ok(Math.cos(chased.move) < -0.9, `runs from the threat on its right, heading ${chased.move}`);
+  assert.deepEqual(chased.spare, ["big"], "it still leaves the light one unspared, and promises the big one it cannot eat to be safe");
+});
+
+test("PREDATOR gives nothing, whoever is close, as ALLD does", () => {
+  const a = agent("PREDATOR");
+  for (let i = 0; i < 100; i++) {
+    const action = a.decide(view({ t: 10 + i * 0.2, mass: 300, blobs: [blobAt("x", IN_REACH, { mass: 290, myMass: 300 }), blobAt("y", 150, { angle: 2, mass: 280, myMass: 300 })], events: i % 7 === 0 ? [got("x")] : [] }));
+    assert.equal(action.eject, undefined, `at ${i}`);
+  }
+});
+
+test("only BETRAYER and PREDATOR ever leave a player unspared: the others promise not to eat anyone", () => {
   for (const name of ["ALLC", "ALLD", "TFT"]) {
     const a = agent(name);
     befriend(a, "x", 100);
     const action = a.decide(view({ t: 105, blobs: [blobAt("x", IN_REACH, { mass: 50 }), blobAt("y", 300, { mass: 20, angle: 2 })] }));
     assert.deepEqual(action.spare, ["x", "y"], name);
+  }
+  for (const [name, behaviour] of Object.entries(EXPERIMENT.strategies)) {
+    assert.equal(behaviour.kill === "never", ["ALLC", "ALLD", "TFT"].includes(name), `${name}: the strategies that eat are the two that are not these`);
   }
 });
 
@@ -343,9 +396,11 @@ function lcg(seed) {
   };
 }
 
-test("where no one is close enough to give to or eat, all four strategies forage and flee identically", () => {
-  const rand = lcg(7);
-  const agents = Object.keys(EXPERIMENT.strategies).map((n) => agent(n));
+// Views in which nobody is close enough to give to, and nobody is a partner: some strangers far away and some cells close
+// that can eat us. `edible` lets the far ones be light enough for a player to eat; otherwise none is.
+function sharedRoutine(names, { edible, seed }) {
+  const rand = lcg(seed);
+  const agents = names.map((n) => agent(n));
   let fled = 0;
   let foraged = 0;
   for (let i = 0; i < 400; i++) {
@@ -355,7 +410,8 @@ test("where no one is close enough to give to or eat, all four strategies forage
     for (let k = Math.floor(rand() * 4); k > 0; k--) {
       const angle = rand() * 2 * Math.PI;
       if (rand() < 0.5) {
-        blobs.push(blobAt(`far${k}`, K.near + 20 + rand() * 200, { angle, mass: 20 + rand() * 500, myMass: mass, from })); // too far to give to
+        const far = edible ? 20 + rand() * 500 : (mass / CONFIG.eat.massRatio) * 1.02 + rand() * 500; // none of these is light enough for us to eat
+        blobs.push(blobAt(`far${k}`, K.near + 20 + rand() * 200, { angle, mass: far, myMass: mass, from })); // too far to give to
       } else {
         blobs.push(blobAt(`big${k}`, rand() * (K.dangerDistance - radius(mass) - 1), { angle, mass: mass * CONFIG.eat.massRatio + rand() * 300, myMass: mass, from })); // eats us, and is close
       }
@@ -363,11 +419,44 @@ test("where no one is close enough to give to or eat, all four strategies forage
     const food = Array.from({ length: Math.floor(rand() * 12) }, () => ({ x: 200 + rand() * 2600, y: 200 + rand() * 2600, mass: 1 }));
     const v = view({ t: 10 + i * 0.2, mass, blobs, food, x: from.x, y: from.y });
     const moves = agents.map((a) => a.decide(structuredClone(v)).move);
-    assert.ok(moves.every((m) => m === moves[0]), `view ${i}: ${moves.join(", ")}`);
+    assert.ok(moves.every((m) => m === moves[0]), `view ${i}: ${names.map((n, j) => `${n} ${moves[j]}`).join(", ")}`);
     if (blobs.some((b) => b.owner.startsWith("big"))) fled++;
     else foraged++;
   }
   assert.ok(fled > 50 && foraged > 50, `${fled} flights and ${foraged} foraging views were compared`);
+}
+
+const EATS_ANYONE = Object.keys(EXPERIMENT.strategies).filter((n) => EXPERIMENT.strategies[n].kill === "anyone");
+const OTHERS = Object.keys(EXPERIMENT.strategies).filter((n) => !EATS_ANYONE.includes(n));
+
+test("where no one is close enough to give to or eat, the strategies that eat no one but a partner forage and flee identically, light strangers or not", () => {
+  assert.deepEqual(OTHERS, ["ALLC", "ALLD", "TFT", "BETRAYER"]);
+  sharedRoutine(OTHERS, { edible: true, seed: 7 });
+});
+
+test("and so does PREDATOR, when no one it can see is light enough to eat", () => {
+  assert.deepEqual(EATS_ANYONE, ["PREDATOR"]);
+  sharedRoutine(Object.keys(EXPERIMENT.strategies), { edible: false, seed: 7 });
+});
+
+test("PREDATOR does not forage past a stranger it can eat: the same views, with light strangers about, make it hunt", () => {
+  const rand = lcg(7);
+  const predator = agent("PREDATOR");
+  const alld = agent("ALLD");
+  let hunted = 0;
+  for (let i = 0; i < 300; i++) {
+    const mass = 150 + rand() * 150;
+    const angle = rand() * 2 * Math.PI;
+    const prey = blobAt("p", K.near + 20 + rand() * 150, { angle, mass: mass / CONFIG.eat.massRatio - 1 - rand() * 20, myMass: mass });
+    const food = [{ x: ME.x - 400 * Math.cos(angle), y: ME.y - 400 * Math.sin(angle), mass: 1 }]; // food on the other side
+    const v = view({ t: 10 + i * 0.2, mass, blobs: [prey], food });
+    const a = predator.decide(structuredClone(v));
+    const b = alld.decide(structuredClone(v));
+    near(Math.cos(a.move - angle), 1, 1e-9, "at the prey");
+    assert.ok(Math.abs(Math.cos(b.move - angle)) > 0.99 && Math.cos(b.move - angle) < 0, "while ALLD goes for the food, the other way");
+    hunted++;
+  }
+  assert.equal(hunted, 300);
 });
 
 test("TFT and BETRAYER differ only in eating partners: with nothing to eat they act identically", () => {
@@ -394,18 +483,25 @@ test("TFT and BETRAYER differ only in eating partners: with nothing to eat they 
   assert.ok(ejects > 30, `${ejects} gifts were compared`);
 });
 
-test("the routine's behaviours are validated", () => {
+test("the routine's behaviours are validated: exactly the words the table is written in are accepted", () => {
   assert.throws(() => createAgent({ give: "sometimes", kill: "never" }, K), RangeError);
   assert.throws(() => createAgent({ give: "never", kill: "always" }, K), RangeError);
   for (const behaviour of Object.values(EXPERIMENT.strategies)) assert.doesNotThrow(() => createAgent(behaviour, K));
+  for (const give of ["always", "never", "reciprocate"]) assert.doesNotThrow(() => createAgent({ give, kill: "never" }, K), give);
+  for (const kill of ["never", "partners", "anyone"]) assert.doesNotThrow(() => createAgent({ give: "never", kill }, K), kill);
+  for (const word of ["", "Anyone", "everyone", "nobody", "partner", "all", undefined]) {
+    assert.throws(() => createAgent({ give: "never", kill: word }, K), RangeError, `kill: ${word}`);
+    assert.throws(() => createAgent({ give: word, kill: "never" }, K), RangeError, `give: ${word}`);
+  }
 });
 
-test("the four strategies are the four of the experiment, in order, with the behaviours it names", () => {
-  assert.deepEqual(Object.keys(EXPERIMENT.strategies), ["ALLC", "ALLD", "TFT", "BETRAYER"]);
+test("the strategies are the five of the experiment, in order, with the behaviours it names", () => {
+  assert.deepEqual(Object.keys(EXPERIMENT.strategies), ["ALLC", "ALLD", "TFT", "BETRAYER", "PREDATOR"]);
   assert.deepEqual(EXPERIMENT.strategies.ALLC, { give: "always", kill: "never" });
   assert.deepEqual(EXPERIMENT.strategies.ALLD, { give: "never", kill: "never" });
   assert.deepEqual(EXPERIMENT.strategies.TFT, { give: "reciprocate", kill: "never" });
   assert.deepEqual(EXPERIMENT.strategies.BETRAYER, { give: "reciprocate", kill: "partners" });
+  assert.deepEqual(EXPERIMENT.strategies.PREDATOR, { give: "never", kill: "anyone" });
 });
 
 test("every constant policy.js reads exists, and every one the config defines is read", () => {
@@ -486,4 +582,34 @@ test("in the engine no request to eject is dropped for coming too early", () => 
   play(world, agents, 90);
   assert.ok(requested > 10, `${requested} ejects were requested`);
   assert.equal(executed, requested, "every request became an eject");
+});
+
+test("in the engine a PREDATOR eats a lighter stranger that touches it, and an ALLD in its place does not", () => {
+  const outcome = (name) => {
+    const world = new World(quiet(), { seed: 9 });
+    const events = [];
+    world.onEvent = (ev) => events.push(ev);
+    const eater = world.addPlayer({ name, x: 1500, y: 1500, mass: 300 });
+    const other = world.addPlayer({ name: "ALLC", x: 1510, y: 1500, mass: 100 }); // its centre is inside the other's cell
+    const agents = new Map([[eater.id, agent(name)]]);
+    play(world, agents, 1);
+    return { alive: world.players.has(other.id), kills: events.filter((e) => e.type === "eaten" && e.kill && e.by === eater.id && e.owner === other.id).length };
+  };
+  assert.deepEqual(outcome("PREDATOR"), { alive: false, kills: 1 });
+  assert.deepEqual(outcome("ALLD"), { alive: true, kills: 0 });
+  assert.deepEqual(outcome("BETRAYER"), { alive: true, kills: 0 }, "and a BETRAYER does not eat a stranger either");
+});
+
+test("in the engine a PREDATOR hunts: it closes on a stranger it can eat that does not run, and gives it nothing on the way", () => {
+  const world = new World(quiet(), { seed: 4 });
+  const events = [];
+  world.onEvent = (ev) => events.push(ev);
+  const hunter = world.addPlayer({ name: "PREDATOR", x: 1000, y: 1500, mass: 300 });
+  const prey = world.addPlayer({ name: "p", x: 1250, y: 1500, mass: 150 });
+  const gap = () => Math.hypot(world.centroid(hunter).x - world.centroid(prey).x, world.centroid(hunter).y - world.centroid(prey).y);
+  const before = gap();
+  // the prey stands still: a strategy that does nothing is not a threat to run from
+  play(world, new Map([[hunter.id, agent("PREDATOR")]]), 3);
+  assert.ok(gap() < before - 100 || !world.players.has(prey.id), `${before} apart, then ${world.players.has(prey.id) ? gap() : "eaten"}`);
+  assert.equal(events.filter((e) => e.type === "eject").length, 0, "no gift thrown");
 });

@@ -69,10 +69,13 @@ test("the population keeps its size, and every individual is one of the strategi
 });
 
 test("a run starts from equal shares, and a population that doesn't divide evenly is as close as it can be", () => {
-  assert.deepEqual(composition(trace({ seed: 1, generations: 1 }).generations[0].labels, 4), [6, 6, 6, 6]);
-  assert.deepEqual(composition(trace({ seed: 1, generations: 1, experiment: { ...SMALL, population: 10 } }).generations[0].labels, 4), [3, 3, 2, 2]);
+  const k = strategyList().length;
+  assert.equal(k, 5);
+  assert.deepEqual(composition(trace({ seed: 1, generations: 1 }).generations[0].labels, k), [5, 5, 5, 5, 4], "24 players: the first four get one more");
+  assert.deepEqual(composition(trace({ seed: 1, generations: 1, experiment: { ...SMALL, population: 10 } }).generations[0].labels, k), [2, 2, 2, 2, 2]);
+  assert.deepEqual(composition(trace({ seed: 1, generations: 1, experiment: { ...SMALL, population: 12 } }).generations[0].labels, k), [3, 3, 2, 2, 2]);
   assert.equal(EXPERIMENT.population, 100);
-  assert.deepEqual(composition(initialLabels(EXPERIMENT.population, 4), 4), [25, 25, 25, 25]);
+  assert.deepEqual(composition(initialLabels(EXPERIMENT.population, k), k), [20, 20, 20, 20, 20], "a fifth each, so the neutral baseline is 0.20");
 });
 
 test("a generation starts everyone at the spawn mass, at random places, and nobody is added afterwards", () => {

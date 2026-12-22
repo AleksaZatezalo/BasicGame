@@ -8,10 +8,10 @@ The tables under [Parameters](#parameters) are checked against `shared/config.js
 
 ## In short
 
-- A population of 100 players, 25 of each of four strategies, plays one 300 s **generation** in the game's own engine, with no respawning. A player's **fitness** is its mass averaged over the generation. The next generation is sampled from this one in proportion to fitness, and each child has a 1% chance of being born as another strategy. This repeats for many generations.
-- **ALLC** always gives and never eats. **ALLD** never gives and never eats. **TFT** opens with a gift to a stranger, then repays each gift it receives, and never eats. **BETRAYER** is TFT that also eats a trading partner once it is heavy enough. All four share one routine for foraging, moving and fleeing.
+- A population of 100 players, 20 of each of five strategies, plays one 300 s **generation** in the game's own engine, with no respawning. A player's **fitness** is its mass averaged over the generation. The next generation is sampled from this one in proportion to fitness, and each child has a 1% chance of being born as another strategy. This repeats for many generations.
+- **ALLC** always gives and never eats. **ALLD** never gives and never eats. **TFT** opens with a gift to a stranger, then repays each gift it receives, and never eats. **BETRAYER** is TFT that also eats a trading partner once it is heavy enough. **PREDATOR** never gives and eats anyone it is heavy enough to eat. All five share one routine for foraging, moving and fleeing.
 - Two controls change the game. **`killerGain`** (*g*, 0 to 1) is the share of an eaten player's mass that its killer receives. **`meanPartnershipSeconds`** (*L*) is the mean time before a player is *separated*: moved to a free random place under a new id, keeping its mass, so that everyone it traded with has lost it.
-- A **sweep** runs a grid of (*g*, *L*) settings, each with several **seeds**. The result for a cell is **reciprocity survival**: the mean share of TFT over the last quarter of the generations, with a 95% bootstrap interval across seeds, to be read against the neutral baseline of 0.25 (equal shares).
+- A **sweep** runs a grid of (*g*, *L*) settings, each with several **seeds**. The result for a cell is **reciprocity survival**: the mean share of TFT over the last quarter of the generations, with a 95% bootstrap interval across seeds, to be read against the neutral baseline of 0.20 (equal shares of five).
 - The prediction it is compared with is that cooperation is sustained where *w* ≥ 1 − (*b* − *c*) / (*b* + *g M*), with *w* and *M* measured in the same simulation (see [7.9](#79-the-prediction-and-how-w-and-m-are-measured)).
 
 ```bash
@@ -27,7 +27,7 @@ npm start                               # then open http://localhost:3737/lab
 | Part of the model | Where it is |
 |---|---|
 | The game's rules and the two controls | `engine/src/world.js`, `shared/config.js` |
-| The four strategies | `experiments/src/policy.js`, with the behaviours in `EXPERIMENT.strategies` |
+| The five strategies | `experiments/src/policy.js`, with the behaviours in `EXPERIMENT.strategies` |
 | One generation, and fitness | `experiments/src/generation.js` |
 | Selection and mutation | `experiments/src/population.js`, `evolution.js` |
 | What is measured | `experiments/src/metrics.js` |
@@ -76,7 +76,7 @@ This is a benchmark and not a derivation of the simulator: it has one partner at
 
 | State | Meaning |
 |---|---|
-| strategy label | ALLC, ALLD, TFT or BETRAYER. Fixed for the generation, and inherited from the parent. |
+| strategy label | ALLC, ALLD, TFT, BETRAYER or PREDATOR. Fixed for the generation, and inherited from the parent. |
 | internal id, public id | The internal id never changes. The public id is an opaque string that others see and strategies use; a separation gives a new one. |
 | mass, position, velocity | The cell's. Mass changes by foraging, gifts, being eaten, upkeep. |
 | book | What a strategy remembers (at most 40 players): gifts given to and received from each, gifts it owes, when the last arrived, pellets thrown since, when an exchange last completed. Cleared at a separation. |
@@ -97,7 +97,7 @@ This is a benchmark and not a derivation of the simulator: it has one partner at
 
 ```text
 for each seed s, in each cell (g, L):                 # one run, in its own process
-    labels ← 25 of each strategy
+    labels ← 20 of each strategy
     for generation = 0 … G − 1:
         play the generation                           # 6,000 ticks of the engine
         fitness ← each player's time-averaged mass
@@ -127,7 +127,7 @@ At the end, partnerships still going are closed as *cut off*. Nobody respawns du
 - **Objectives.** Individuals do not optimise. The criterion that selection applies is fitness, the time-averaged mass.
 - **Learning.** Only the book: who has given what, and what is owed. No strategy changes its rule.
 - **Prediction.** None, beyond aiming a throw or a chase at where a moving cell will be.
-- **Sensing.** Exactly what the game shows a strategy: the nearest 100 cells and the nearest 60 pellets whose edge is within 400 + 5·radius of its centre, with their masses, positions and velocities and opaque ids, and the events that involve it. (The events of others that happen in sight are shown too, but these four strategies read only their own.) It never sees another player's strategy, and nothing about the controls.
+- **Sensing.** Exactly what the game shows a strategy: the nearest 100 cells and the nearest 60 pellets whose edge is within 400 + 5·radius of its centre, with their masses, positions and velocities and opaque ids, and the events that involve it. (The events of others that happen in sight are shown too, but these five strategies read only their own.) It never sees another player's strategy, and nothing about the controls.
 - **Interaction.** Direct: gifts (a pellet thrown by one player and absorbed by another) and eating. Indirect: competition for the food patches.
 - **Stochasticity.** Where food starts and grows, where players start, when separations happen and where to, which parents a child copies and whether it mutates. Each has its own random stream, and each stream is a function of the seed and the generation alone.
 - **Collectives.** Partnerships are a measurement made on pairs, not something that exists in the model. There are no groups.
@@ -137,7 +137,7 @@ At the end, partnerships still going are closed as *cut off*. Nobody respawns du
 
 ### 5. Initialization
 
-- A run starts with 25 of each label, in the order ALLC, ALLD, TFT, BETRAYER.
+- A run starts with 20 of each label, in the order ALLC, ALLD, TFT, BETRAYER, PREDATOR.
 - Each generation starts from a new world. Every food patch holds half its capacity (15 pellets of mass 1). Each individual starts at a uniformly random point at least 150 from the walls, with mass 100, protection for 3 s, an empty book and no cooldown. With *L* finite, its first separation is drawn from the exponential distribution.
 - The world's seed, the placement and the reproduction each come from their own stream, a function of (seed, generation).
 - A sweep's seeds are 1 to *N*, and **every cell uses the same seeds**.
@@ -163,15 +163,15 @@ Because the clocks are independent, a pair is separated at twice the rate of one
 
 An `eject` takes *c* = 12 from a cell of at least 40 mass and throws a pellet of mass 10 at 300 units per second, which comes to rest within 1 s about 150 units away. A player can eject once per 5 s. The first different player whose cell touches the pellet absorbs it and gains *b* = 24; the giver who touches its own pellet gets only 10 back, so feeding yourself never pays. A pellet can be caught by someone other than the one it was thrown at. The engine reports a gift as an `absorbed` event, and the strategy sees only its own gifts given and received.
 
-#### 7.4 The routine all four strategies share
+#### 7.4 The routine all five strategies share
 
-In priority order: **flee**, **eat** (BETRAYER only), **give**, **forage**. The first that applies decides the move.
+In priority order: **flee**, **eat** (BETRAYER and PREDATOR only), **give**, **forage**. The first that applies decides the move.
 
 - **Flee.** A cell that is at least 1.2 times as heavy as our lightest cell is a threat, unless it is a partner in good standing. If a threat's edge is within the danger distance of our centre we move away from it, each threat weighted by the inverse of its gap, and try headings on either side of that if the first would hit a wall within 1.5 s.
-- **Eat.** BETRAYER chases a visible partner in good standing that it is heavy enough to eat. The others have nothing to eat.
+- **Eat.** BETRAYER chases a visible partner in good standing that it is heavy enough to eat. PREDATOR chases the nearest visible player that it is heavy enough to eat, whether or not it is a partner. The others have nothing to eat.
 - **Give.** What the strategy's *give* column says (7.5). A player lighter than the minimum giving mass gives nothing, and one whose cooldown is running carries on foraging.
 - **Forage.** Go to the visible pellet with the best mass per distance that is not near a threat, or to the middle of the arena when there is none.
-- **Spare.** Every call, a strategy lists every id it sees in `spare`, except those it means to eat. So ALLC, ALLD and TFT cannot eat anyone, even by accident.
+- **Spare.** Every call, a strategy lists every id it sees in `spare`, except those it means to eat. So ALLC, ALLD and TFT cannot eat anyone, even by accident, and PREDATOR spares only the players it is too light to eat.
 
 #### 7.5 What the strategies differ in
 
@@ -183,10 +183,13 @@ Only two columns of the behaviour table, *give* and *kill*, which are in `EXPERI
 | ALLD | no one | no one |
 | TFT | an opening gift to a stranger, then a gift for each gift it receives | no one |
 | BETRAYER | as TFT | a partner in good standing, as soon as it is 1.2 times as heavy |
+| PREDATOR | no one | anyone, partner or stranger, as soon as it is 1.2 times as heavy |
 
 **Reciprocating.** A gift received is a debt of one gift, kept for 20 s, at most 2 at once. A debt comes first, and the debtor goes to its creditor at any distance within sight. With no debt, it opens with a gift to a stranger (a player it has never exchanged a gift with) who is close, at most once every 8 s. A gift that does not arrive is thrown again, at most twice. A player who took an opening gift and gave nothing back is not fed again. **A partner in good standing** is a player with whom a gift in each direction, neither older than 30 s, was completed within the last 30 s.
 
 **Delivering a gift.** While the cooldown runs the giver forages, and sets off for its target about a second before the cooldown ends, allowing for the walk. It closes in until its pellet can reach, holds still at a stand-off distance from the target's edge and throws, leading a moving target. The stand-off matters because a pellet starts just beyond the thrower's edge and moves 15 units in its first tick, so one thrown at a cell that overlaps the thrower flies past it.
+
+**PREDATOR hunts what it can see.** It goes after the nearest player in sight that it is heavy enough to eat, however far away, and so it forages only when there is no such player in sight. It flees, as everyone does, from anything heavy enough to eat it. Speed falls with mass, so a lighter player is faster, and a player that runs from a PREDATOR in the open is not caught; but a player starts to run only when the PREDATOR's edge is within the danger distance of its centre (7.4). This is a modelling choice and has not been changed in response to any result.
 
 **ALLC does not chase.** It gives to whoever is within the near distance when its cooldown allows, and walks no further for anyone. A reciprocator with a debt goes after its creditor at any distance in sight. So two ALLC drift apart, and two TFT keep trading. This is a modelling choice, listed below.
 
@@ -204,21 +207,21 @@ A gift is an `absorbed` event. An **exchange** is complete when a gift in each d
 | inactivity | no exchange for the timeout: it is placed at the last exchange plus the timeout |
 | generation end | the generation ended first: the partnership is *cut off* and its end is unknown |
 
-A partnership counts the exchanges it had and the **mass at stake**: at each exchange, the mean of the two partners' masses. One that has a BETRAYER in it, either side, is marked. Other measures: a gift is *repaid* when its receiver gives one back within the timeout; income is mass absorbed from food, from other players' pellets, and from eating.
+A partnership counts the exchanges it had and the **mass at stake**: at each exchange, the mean of the two partners' masses. One that has a BETRAYER in it, either side, is marked. (A PREDATOR gives nothing, so no exchange can be completed with it and it is never in a partnership; what it eats is a kill, counted with the kills, and not a betrayal. A partner that a PREDATOR eats ends its partnership as *killed*.) Other measures: a gift is *repaid* when its receiver gives one back within the timeout; income is mass absorbed from food, from other players' pellets, and from eating.
 
 #### 7.7 Fitness, selection and mutation
 
-Fitness of individual *i* is (1/*T*) Σ*ₜ* *m*ᵢ(*t*) over the *T* = 6,000 ticks, with the mass after each tick and zero from the tick the player dies. Each of the 100 children copies a parent drawn with probability proportional to the parent's fitness (all equal if nobody earned anything); then, with probability 0.01, its label is replaced by one of the *other* three, chosen uniformly. The size never changes.
+Fitness of individual *i* is (1/*T*) Σ*ₜ* *m*ᵢ(*t*) over the *T* = 6,000 ticks, with the mass after each tick and zero from the tick the player dies. Each of the 100 children copies a parent drawn with probability proportional to the parent's fitness (all equal if nobody earned anything); then, with probability 0.01, its label is replaced by one of the *other* four, chosen uniformly. The size never changes.
 
 #### 7.8 Reciprocity survival
 
-For one run, the share of TFT in a generation is the count of TFT among the players that played it, over 100 (generation 0 is the starting population). The **tail** is the last quarter of the run's generations, rounded up: 2 of 5, 13 of 50, 50 of 200. A run's value is the mean of its TFT share over the tail. A cell's value is the mean of those over its finished seeds, with a **95% percentile bootstrap interval across seeds** (2,000 resamples). Generations of one run are a time series, so only seeds are resampled. A seed that has not played all its generations is left out of the headline numbers and drawn in the history charts as far as it has got. The **neutral baseline** is 1/4: what the share would be on average if no strategy had an advantage. The other four metrics (BETRAYER share, gifts per player per minute, betrayals per player per minute, mean fitness) are averaged over the same tail in the same way.
+For one run, the share of TFT in a generation is the count of TFT among the players that played it, over 100 (generation 0 is the starting population). The **tail** is the last quarter of the run's generations, rounded up: 2 of 5, 13 of 50, 50 of 200. A run's value is the mean of its TFT share over the tail. A cell's value is the mean of those over its finished seeds, with a **95% percentile bootstrap interval across seeds** (2,000 resamples). Generations of one run are a time series, so only seeds are resampled. A seed that has not played all its generations is left out of the headline numbers and drawn in the history charts as far as it has got. The **neutral baseline** is 1/5 = 0.20: what the share would be on average if no strategy had an advantage, five strategies starting in equal shares. (It is one over the number of strategies that the sweep was run with, so a sweep made with four strategies has its own 0.25.) The other four metrics (BETRAYER share, gifts per player per minute, betrayals per player per minute, mean fitness) are averaged over the same tail in the same way.
 
 #### 7.9 The prediction, and how *w* and *M* are measured
 
 For each cell, from partnerships **that no BETRAYER took part in**, pooled over all generations of the finished seeds:
 
-- every partnership of *n* exchanges was followed by another exchange *n* − 1 times, and if it ended it also failed to be followed once more; one that was cut off by the generation's end contributes no ending, because the outcome of its last exchange is unknown;
+- every partnership of *n* exchanges was followed by another exchange *n* − 1 times, and if it ended, however it ended, it also failed to be followed once more (a partner eaten by a PREDATOR ends it as much as a separation does); one that was cut off by the generation's end contributes no ending, because the outcome of its last exchange is unknown;
 - *w* = continuations / (continuations + endings), the maximum-likelihood estimate under right-censoring;
 - *M* is the mean mass at stake over all those exchanges;
 - the threshold is 1 − (*b* − *c*) / (*b* + *g M*), and the **margin** is *w* less the threshold. Its interval resamples seeds, adding up each seed's counts.
@@ -289,6 +292,8 @@ Every number below is in `shared/config.js`. Changing one starts a new configura
 | `EXPERIMENT.strategies.TFT.kill` | "never" | eats no one |
 | `EXPERIMENT.strategies.BETRAYER.give` | "reciprocate" | as TFT |
 | `EXPERIMENT.strategies.BETRAYER.kill` | "partners" | eats a partner in good standing once heavy enough |
+| `EXPERIMENT.strategies.PREDATOR.give` | "never" | gives nothing |
+| `EXPERIMENT.strategies.PREDATOR.kill` | "anyone" | eats anyone it is heavy enough to eat, partner or not |
 
 #### What the routine uses (`EXPERIMENT.policy`)
 
@@ -370,9 +375,9 @@ These limits apply to a sweep started from the website, and the settings say how
 
 None of these was tuned to any outcome. They are listed so that the reader can weigh them, and each can be tested by changing the config and running a sweep with another name.
 
-1. **These are particular implementations of four names.** What counts as "close enough to give to", how long a debt is kept, how often a stranger is opened to and the rest are in `EXPERIMENT.policy`. They were chosen so that gifts arrive and exchanges can complete, and the stand-off distance and the preparation time were set after watching traces of throws that missed. The fitness of the strategies was visible in the tables during that work, so the setting is not blind to outcomes, though no value was changed to move an outcome. They are JavaScript functions of the same view that a Python strategy gets; they are not the Python examples, which differ in detail.
+1. **These are particular implementations of five names.** What counts as "close enough to give to", how long a debt is kept, how often a stranger is opened to and the rest are in `EXPERIMENT.policy`. They were chosen so that gifts arrive and exchanges can complete, and the stand-off distance and the preparation time were set after watching traces of throws that missed. The fitness of the strategies was visible in the tables during that work, so the setting is not blind to outcomes, though no value was changed to move an outcome. They are JavaScript functions of the same view that a Python strategy gets; they are not the Python examples, which differ in detail.
 2. **ALLC does not chase** (7.5). It gives only to whoever is within the near distance, where a reciprocator with a debt goes after its creditor. So two ALLC drift apart while two TFT keep trading, and ALLC–ALLC partnerships are rarer than TFT–TFT ones for a reason that has nothing to do with the controls. Whether a chasing ALLC would do better or worse is not known: it would also feed ALLD more. It is a modelling choice and has not been changed in response to any result.
-3. **Mass-safety is off** (7.5). A gift can lift a receiver to where it could eat the giver. Only BETRAYER eats, and only partners, so the switch would matter through BETRAYER alone.
+3. **Mass-safety is off** (7.5). A gift can lift a receiver to where it could eat the giver. Only BETRAYER (partners) and PREDATOR (anyone) eat, so the switch would matter through those two: a gift to a PREDATOR that lifts it to where it can eat the giver is refused only when the switch is on.
 4. **A pair's lifetime is *L* / 2** (7.2). "How long partnerships last" is set through each player's own clock, so the quantity the grid varies is the player's expected time to separation.
 5. **The prediction's inputs are estimates.** *w* is pooled over every generation of the finished seeds, early generations at equal shares included, and not only over the tail. It describes the partnerships of the run as a whole, which may differ from those in the population at the end. Partnerships that end by inactivity are placed 30 s after their last exchange, and a partnership that stops trading is only known to have ended when the timeout passes. *M* is the mean of both partners' masses at each exchange, which is not the mass of the player who would be eaten at the moment it is eaten. The formula itself leaves out the chase, the 1.2 ratio and the fact that fitness is an average over time. It is a benchmark.
 6. **Fitness is the time-averaged mass, sampled in proportion.** Selection is as strong as the ratios of masses, which are not large, and a population of 100 drifts. A strategy can be lost by chance, and mutation brings it back at about a third of an individual per generation. 200 generations may not reach a steady state; the shares chart shows whether the tail is flat. The bootstrap interval is for the mean across seeds and does not show a split into seeds that went one way and seeds that went another: the faint seed lines do.
@@ -382,11 +387,12 @@ None of these was tuned to any outcome. They are listed so that the reader can w
 10. **A separation clears the separated player's book** and leaves its cooldowns alone. The others cannot recognise it, and it makes no claim on old partners.
 11. **Space matters.** Who meets whom depends on the foraging paths of 100 players in 3000 × 3000, and *w* depends on how often two partners are in reach of each other. The density of players, the size of the arena and the vision are not varied.
 12. **Exchange rates are capped.** One eject per 5 s per player, so a pair makes at most one exchange every 5 s or so, and a partnership of *L* / 2 = 7.5 s has room for one or two.
+13. **PREDATOR hunts whatever it can see** (7.5), at any distance, by a single rule: it has no patience, no ambush and no choice of prey beyond the nearest. How much it eats depends on how much of what it sees runs, which the rule does not decide. Adding it changes what a sweep is: the strategies are part of its configuration, so a sweep made with four strategies cannot be continued with five, and its TFT shares, which start from a quarter and not a fifth, are not directly comparable with a new sweep's.
 
 ### How it is checked
 
 - **Engine**: with the controls at their defaults, the game is bit-for-bit what it was before they existed (pinned fingerprints); each control is tested alone.
-- **Strategies** (`experiments/test/policy.test.js`): each rule of the table above, that ALLD gives nothing, that only BETRAYER leaves anyone unspared, that no strategy asks for an eject early, and that policy.js holds no number of its own. A check that four labels with the same behaviour are paid alike (`neutrality.test.js`), and that it can see a label that is paid differently.
+- **Strategies** (`experiments/test/policy.test.js`): each rule of the table above, that ALLD gives nothing, that only BETRAYER and PREDATOR leave anyone unspared, that no strategy asks for an eject early, and that policy.js holds no number of its own. A check that four labels with the same behaviour are paid alike, whether they trade and eat partners, forage alone, or all eat anyone they can (`neutrality.test.js`), and that it can see a label that is paid differently.
 - **Selection and statistics**: parents in proportion to fitness; a mutant is another strategy; interval coverage; the threshold and the estimate of *w* recovered from partnerships cut off at the end.
 - **Measurements**: on real generations, the recorder's totals agree with the engine's events and masses.
 - **Sweeps**: parallel equals serial, and stop-and-resume equals never stopped.

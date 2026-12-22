@@ -5,6 +5,7 @@ import { LabStore } from "@arena/experiments/store";
 import { threshold } from "@arena/experiments/theory";
 
 export const NAMES = ["ALLC", "ALLD", "TFT", "BETRAYER"];
+export const NAMES_WITH_PREDATOR = [...NAMES, "PREDATOR"];
 export const POP = 100;
 export const GENERATIONS = 8; // the tail is the last two
 
@@ -38,14 +39,14 @@ function partnerships(l) {
  * A store holding one sweep: gains x lengths cells, `seeds` seeds each, the first `finished` of them complete in every cell and
  * the next one `partial` generations in. TFT's share rises with the length of the partnership and falls with the gain.
  */
-export function makeStore({ gains = [0, 0.5, 1], lengths = [15, 60, 240], seeds = 4, finished = 3, partial = 3, name = "demo", skip = () => false } = {}) {
+export function makeStore({ gains = [0, 0.5, 1], lengths = [15, 60, 240], seeds = 4, finished = 3, partial = 3, name = "demo", skip = () => false, names = NAMES } = {}) {
   const store = new LabStore(":memory:");
   const config = {
     axes: { killerGain: gains, meanPartnershipSeconds: lengths },
     seeds,
     generations: GENERATIONS,
     engine: { eject: { giftBenefit: 24, giftCost: 12 } },
-    experiment: { strategies: NAMES.map((n) => ({ name: n })), population: POP, generationSeconds: 300, timeoutSeconds: 30, mutationRate: 0.01 },
+    experiment: { strategies: names.map((n) => ({ name: n })), population: POP, generationSeconds: 300, timeoutSeconds: 30, mutationRate: 0.01 },
   };
   const git = { commit: "c0ffee".padEnd(40, "0"), dirty: false };
   const id = store.createSweep({ name, preset: null, config, git });
@@ -61,20 +62,25 @@ export function makeStore({ gains = [0, 0.5, 1], lengths = [15, 60, 240], seeds 
     for (let gen = 0; gen < upTo; gen++) {
       const tft = Math.max(1, Math.min(70, Math.round(25 + gen * (1 + lengthIndex * 2 - gainIndex * 2) + seed - 2)));
       const betrayer = Math.min(20, Math.round(10 + gen * gainIndex + 5));
+      // what is left after TFT and BETRAYER is shared among the rest: the first of them get a whole share each, the last what remains
       const rest = POP - tft - betrayer;
-      const counts = [Math.floor(rest / 2), rest - Math.floor(rest / 2), tft, betrayer];
+      const others = names.filter((n) => n !== "TFT" && n !== "BETRAYER");
+      const each = Math.floor(rest / others.length);
+      const other = new Map(others.map((n, i) => [n, i === others.length - 1 ? rest - each * (others.length - 1) : each]));
+      const counts = names.map((n) => (n === "TFT" ? tft : n === "BETRAYER" ? betrayer : other.get(n)));
+      const eats = (n) => n === "BETRAYER" || n === "PREDATOR";
       const strategies = counts.map((count, k) => ({
         count,
         fitness: count ? 200 + 30 * k + seed : null,
         deaths: 1,
-        kills: k === 3 ? 2 : 0,
-        betrayals: k === 3 ? 1 : 0,
-        giftsGiven: 30 + 10 * k,
+        kills: eats(names[k]) ? 2 : 0,
+        betrayals: names[k] === "BETRAYER" ? 1 : 0,
+        giftsGiven: names[k] === "PREDATOR" ? 0 : 30 + 10 * k,
         giftsRepaid: 10,
-        ejects: 30,
+        ejects: names[k] === "PREDATOR" ? 0 : 30,
         foodIncome: count * 300,
-        giftIncome: count * (k === 1 ? 20 : 100),
-        killIncome: k === 3 ? 100 : 0,
+        giftIncome: count * (k === 1 ? 20 : names[k] === "PREDATOR" ? 0 : 100),
+        killIncome: eats(names[k]) ? 100 : 0,
       }));
       store.recordGeneration(ids.get(`${g}|${l}|${seed}`), gen, { strategies, partnerships: partnerships(l), separations: 5, ms: 1 }, [0]);
     }

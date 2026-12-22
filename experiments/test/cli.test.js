@@ -49,11 +49,11 @@ test("a sweep runs, can be asked about while it is stored, and asking it to run 
 
   const table = await exec(["report", "--db", db]);
   assert.match(table.stdout, /reciprocity survival = mean TFT share over the last 1 of 1 generations/);
-  assert.match(table.stdout, /neutral baseline 0\.250/);
+  assert.match(table.stdout, /neutral baseline 0\.200/, "one in five: the number of strategies, not a number written down");
   assert.match(table.stdout, /TFT share \(survival\)/);
 
   const json = JSON.parse((await exec(["report", "--db", db, "--format", "json"])).stdout);
-  assert.equal(json.baseline, 0.25);
+  assert.equal(json.baseline, 0.2);
   assert.equal(json.cells.length, 4);
   assert.deepEqual(json.cells.map((c) => [c.killerGain, c.meanPartnership]), [[0, 15], [1, 15], [0, 240], [1, 240]]);
   for (const c of json.cells) {

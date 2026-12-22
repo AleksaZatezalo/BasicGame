@@ -136,7 +136,7 @@ export default function LabPage() {
       <div className="page-head">
         <h1>Lab</h1>
         <p className="lead">
-          An experiment on the evolution of reciprocity. Each cell of the grid is one setting of two controls: how much a killer gains from what it eats, and how long a partnership lasts. Four strategies compete in a population for many generations, over many seeds, and the colour is what was measured.
+          An experiment on the evolution of reciprocity. Each cell of the grid is one setting of two controls: how much a killer gains from what it eats, and how long a partnership lasts. Strategies compete in a population for many generations, over many seeds, and the colour is what was measured.
         </p>
       </div>
 

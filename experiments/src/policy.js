@@ -1,16 +1,16 @@
-// What all four strategies of the experiment have in common, and the two places where they differ.
+// What all the strategies of the experiment have in common, and the two places where they differ.
 //
 // A strategy here is a function of a view, exactly as in the game: it sees only what the engine's
 // buildView() shows it and keeps its own memory. Foraging, movement and fleeing are one routine for
 // everyone. The behaviour table in EXPERIMENT.strategies changes only
 //   give: whom it throws gifts to (always / never / reciprocate), and
-//   kill: whom it will eat (never / its partners).
+//   kill: whom it will eat (never / its partners / anyone).
 // Every number comes from the two configs, none is written here.
 //
-// The priorities are: flee, then eat (kill: "partners" only), then give, then forage.
+// The priorities are: flee, then eat (kill: "partners" or "anyone" only), then give, then forage.
 
 const GIVE = new Set(["always", "never", "reciprocate"]);
-const KILL = new Set(["never", "partners"]);
+const KILL = new Set(["never", "partners", "anyone"]);
 
 /** Distance from a point to the edge of cell `b`. */
 function gapTo(a, b, radiusFactor) {
@@ -74,10 +74,11 @@ function decide(view, mem, behaviour, K) {
   const threats = [];
   for (const b of view.blobs) if (b.mass >= K.eat * weakest && !standing(b.owner)) threats.push(b);
 
-  // Whom we may eat: only partners, only strategies that kill, and only when heavy enough.
+  // Whom we may eat, only when heavy enough: a partner in good standing for "partners", whoever it is for "anyone", and no one for
+  // "never". The view lists the nearest first, so the first prey is the nearest.
   const prey = [];
-  if (behaviour.kill === "partners") {
-    for (const b of view.blobs) if (standing(b.owner) && strongest >= K.eat * b.mass) prey.push(b);
+  if (behaviour.kill !== "never") {
+    for (const b of view.blobs) if (strongest >= K.eat * b.mass && (behaviour.kill === "anyone" || standing(b.owner))) prey.push(b);
   }
   // Everyone we can see is promised not to be eaten, except the prey.
   const spare = [];

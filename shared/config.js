@@ -100,16 +100,18 @@ export const CONFIG = deepFreeze({
 // rules are CONFIG above, plus the two controls killerGain and meanPartnershipSeconds that a sweep varies.
 // Every number the experiment's strategies, evolution loop, statistics and dashboard use is in this object.
 export const EXPERIMENT = deepFreeze({
-  // The four strategies. They share ONE foraging, movement and fleeing routine and differ only in what
+  // The strategies. They share ONE foraging, movement and fleeing routine and differ only in what
   // they give and whom they eat. give: "always" gives to anyone it can reach, "never" gives nothing,
   // "reciprocate" opens with a gift to a stranger and then repays each gift it receives.
-  // kill: "never" eats no one, "partners" eats a partner in good standing as soon as it is heavy enough.
+  // kill: "never" eats no one, "partners" eats a partner in good standing as soon as it is heavy enough,
+  // "anyone" eats anyone it is heavy enough to eat, partner or not.
   // The order is the order of the labels everywhere (shares, colours, tables).
   strategies: {
     ALLC: { give: "always", kill: "never" },
     ALLD: { give: "never", kill: "never" },
     TFT: { give: "reciprocate", kill: "never" },
     BETRAYER: { give: "reciprocate", kill: "partners" },
+    PREDATOR: { give: "never", kill: "anyone" },
   },
 
   population: 100, // players per generation, equal shares of each strategy at the start

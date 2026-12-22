@@ -28,6 +28,7 @@ const LANE = 15; // how far below the first row of labels under the grid a secon
 const PAD = 6; // the room a cell keeps between its text and its edge
 const TURNED_MIN = 8; // the least size of text turned on its side, which is what a cell too narrow for its value has
 const BADGE = 9; // the radius of the letter that marks a cell that is open
+const BASELINE_CLEAR = 16; // a tick of the colour bar keeps this far from the baseline's mark, whose label would otherwise be on top of its own
 
 /** The range the colours cover: a share has a fixed range, 0 to 1; any other metric runs from 0 to a round number above its largest mean. */
 export function colorDomain(info, cells, metric) {
@@ -233,13 +234,14 @@ export function heatmapScene({ summary, metric, showBoundary = false, opened = [
   }
   items.push(rect(bx, top, bw, bh, { stroke: THEME.borderStrong, sw: 1 }));
   const baseline = info?.scale ? summary.baseline : null;
+  const marked = baseline !== null && baseline >= domain.lo && baseline <= domain.hi;
   const ticks = domain.fixed ? [0, 0.25, 0.5, 0.75, 1].map((t) => domain.lo + t * (domain.hi - domain.lo)) : niceTicks(domain.lo, domain.hi, 4);
   for (const t of ticks) {
-    if (baseline !== null && Math.abs(t - baseline) < 1e-9) continue;
+    if (marked && Math.abs(yOf(t) - yOf(baseline)) < BASELINE_CLEAR) continue;
     items.push(line(bx + bw, yOf(t), bx + bw + 4, yOf(t), { stroke: THEME.dim }));
     items.push(text(bx + bw + 8, yOf(t) + 4, tick(info, t), { size: 10.5, fill: THEME.dim }));
   }
-  if (baseline !== null && baseline >= domain.lo && baseline <= domain.hi) {
+  if (marked) {
     const y = yOf(baseline);
     items.push(line(bx - 5, y, bx + bw + 5, y, { stroke: BASELINE, sw: 2.2 }));
     items.push(text(bx + bw + 10, y - 1, tick(info, baseline), { size: 10.5, weight: 700 }));

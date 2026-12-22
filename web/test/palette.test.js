@@ -66,7 +66,7 @@ test("viridis gets steadily lighter, which is what makes it readable without col
 
 test("the strategies' colours can be told apart, by anyone", () => {
   const colours = Object.entries(STRATEGY_COLORS);
-  assert.equal(colours.length, 4);
+  assert.deepEqual(Object.keys(STRATEGY_COLORS), ["TFT", "ALLC", "ALLD", "BETRAYER", "PREDATOR"]);
   for (const vision of Object.keys(VISIONS)) {
     for (let i = 0; i < colours.length; i++) {
       for (let j = i + 1; j < colours.length; j++) {
@@ -75,6 +75,23 @@ test("the strategies' colours can be told apart, by anyone", () => {
       }
     }
   }
+});
+
+test("no other five of the seven colours stay further apart than these five do", () => {
+  const worst = (colours) => {
+    let w = Infinity;
+    for (const vision of Object.keys(VISIONS)) for (let i = 0; i < colours.length; i++) for (let j = i + 1; j < colours.length; j++) w = Math.min(w, deltaE(seen(colours[i], vision), seen(colours[j], vision)));
+    return w;
+  };
+  const ours = worst(Object.values(STRATEGY_COLORS));
+  const subsets = [];
+  const pick = (start = 0, chosen = []) => {
+    if (chosen.length === 5) return subsets.push(chosen);
+    for (let i = start; i < OKABE_ITO.length; i++) pick(i + 1, [...chosen, OKABE_ITO[i]]);
+  };
+  pick();
+  assert.equal(subsets.length, 21);
+  for (const subset of subsets) assert.ok(worst(subset) <= ours + 1e-9, `${subset.join(" ")} are ${worst(subset).toFixed(1)} apart at worst, against ${ours.toFixed(1)}`);
 });
 
 test("the endings' colours, and the incomes', can be told apart too", () => {
@@ -97,8 +114,9 @@ test("every chart colour can be seen on the page's panel", () => {
   }
 });
 
-test("unknown strategies get the next colour of the palette, and the experiment's four keep theirs", () => {
+test("unknown strategies get the next colour of the palette, and the experiment's five keep theirs", () => {
   assert.equal(strategyColor("TFT", 3), STRATEGY_COLORS.TFT);
+  assert.equal(strategyColor("PREDATOR", 0), "#CC79A7");
   assert.equal(strategyColor("SOMETHING", 0), OKABE_ITO[0]);
   assert.equal(strategyColor("SOMETHING", 8), OKABE_ITO[1], "and the palette wraps");
 });

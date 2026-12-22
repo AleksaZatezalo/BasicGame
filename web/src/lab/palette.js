@@ -43,11 +43,12 @@ export function viridis(t) {
 // Okabe-Ito, without black (it cannot be seen on the dark page)
 export const OKABE_ITO = ["#56B4E9", "#E69F00", "#009E73", "#D55E00", "#CC79A7", "#F0E442", "#0072B2"];
 
-// The two that give back are the two blues, the one that gives nothing is yellow, the one that eats is vermillion. Of the
-// seven colours, this is the choice of four that stay furthest apart for every kind of colour vision (a test checks it).
-export const STRATEGY_COLORS = { TFT: "#56B4E9", ALLC: "#0072B2", ALLD: "#F0E442", BETRAYER: "#D55E00" };
+// The two that give back are the two blues, the one that gives nothing and eats no one is yellow, the one that eats a
+// partner is vermillion and the one that eats anyone is the reddish purple that kills have on the other charts. Of the seven
+// colours, this is the choice of five that stay furthest apart for every kind of colour vision (a test checks it).
+export const STRATEGY_COLORS = { TFT: "#56B4E9", ALLC: "#0072B2", ALLD: "#F0E442", BETRAYER: "#D55E00", PREDATOR: "#CC79A7" };
 
-/** A strategy's colour: the fixed one for the four of the experiment, otherwise the next of the palette. */
+/** A strategy's colour: the fixed one for the five of the experiment, otherwise the next of the palette. */
 export const strategyColor = (name, index = 0) => STRATEGY_COLORS[name] ?? OKABE_ITO[index % OKABE_ITO.length];
 
 // How a partnership ended, in the order the API lists them
