@@ -30,8 +30,9 @@ function wrap(text, max) {
   return lines;
 }
 
-// Text on a hatched square gets an outline in the square's own colour, so that the lines of the hatching do not cut it.
-const halo = (state, fill) => (state === 'complete' ? {} : { stroke: fill, strokeWidth: 3.5, paintOrder: 'stroke', strokeLinejoin: 'round' });
+// Text on a hatched square, and on any square while the boundary is drawn, gets an outline in the square's own colour,
+// so that the lines of the hatching and the boundary do not cut it.
+const halo = (state, fill, boundary) => (state === 'complete' && !boundary ? {} : { stroke: fill, strokeWidth: 3.5, paintOrder: 'stroke', strokeLinejoin: 'round' });
 
 const hint = (cell, metric, m) => {
   const state = stateOf(cell);
@@ -69,6 +70,16 @@ export default function Heatmap({ grid, metric, title = metric.label, selected, 
     Math.floor(room / CHAR),
   );
   const height = legendTop + 62 + notes.length * 14 + 12;
+
+  // what each square looks like, so that the squares and their writing can be drawn in two layers
+  const squares = grid.columns.flatMap((g, i) =>
+    grid.rows.map((m, j) => {
+      const cell = grid.at[i][j];
+      const value = grid.values[j][i];
+      const fill = value === null ? EMPTY : toColor(value);
+      return { g, m, i, j, cell, state: cell ? stateOf(cell) : null, value, fill, ink: value === null ? FAINT : textOn(fill) };
+    }),
+  );
 
   const lines = showBoundary ? zeroContour(grid.margins) : [];
   const path = (line) => line.map(([gx, gy], k) => `${k === 0 ? 'M' : 'L'}${(LEFT + (gx + 0.5) * cw).toFixed(1)} ${(TOP + (ny - 1 - gy + 0.5) * ch).toFixed(1)}`).join(' ');
@@ -114,76 +125,53 @@ export default function Heatmap({ grid, metric, title = metric.label, selected, 
           </text>
         ))}
 
-        {grid.columns.map((g, i) =>
-          grid.rows.map((m, j) => {
-            const cell = grid.at[i][j];
-            const px = x(i);
-            const py = y(j);
-            if (!cell) {
-              return <rect key={`${i}-${j}`} x={px + 1} y={py + 1} width={cw - 2} height={ch - 2} fill="none" stroke={GRID} strokeDasharray="2 4" />;
-            }
-            const state = stateOf(cell);
-            const value = grid.values[j][i];
-            const found = metricOf(cell, metric.id);
-            const fill = value === null ? EMPTY : toColor(value);
-            const ink = value === null ? FAINT : textOn(fill);
-            const isSelected = selected === cell.cell;
-            const isPinned = pinned === cell.cell;
-            const label = `Killer gain ${gainLabel(g)}, partnerships ${partnershipLabel(m)}: ${hint(cell, metric, found)}`;
-            return (
-              <g
-                key={`${i}-${j}`}
-                role="button"
-                tabIndex={0}
-                aria-label={label}
-                aria-pressed={isSelected}
-                style={{ cursor: 'pointer', outline: 'none' }}
-                onClick={() => onSelect(cell.cell)}
-                onFocus={(e) => setFocused(e.currentTarget.matches(':focus-visible') ? cell.cell : null)}
-                onBlur={() => setFocused((now) => (now === cell.cell ? null : now))}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelect(cell.cell);
-                  }
-                }}
-              >
-                <title>{label}</title>
-                <rect x={px + 1} y={py + 1} width={cw - 2} height={ch - 2} rx="4" fill={fill} />
-                {state !== 'complete' ? <rect x={px + 1} y={py + 1} width={cw - 2} height={ch - 2} rx="4" fill={`url(#${id}-hatch)`} /> : null}
-                {state !== 'complete' ? <rect x={px + 3} y={py + 3} width={cw - 6} height={ch - 6} rx="3" fill="none" stroke={WARN} strokeWidth="1.5" strokeDasharray="5 3" /> : null}
-                <text x={px + cw / 2} y={py + ch / 2 - (showBoundary ? 8 : 2)} textAnchor="middle" fill={ink} fontSize="18" fontWeight="700" {...halo(state, fill)}>
-                  {state === 'empty' ? 'no data' : value === null ? '–' : measure(value, metric.scale)}
-                </text>
-                <text x={px + cw / 2} y={py + ch / 2 + (showBoundary ? 8 : 15)} textAnchor="middle" fill={ink} fontSize="11.5" {...halo(state, fill)}>
-                  {`${cell.seeds}/${cell.progress.runs} seeds`}
-                </text>
-                {showBoundary ? (
-                  <text x={px + cw / 2} y={py + ch / 2 + 23} textAnchor="middle" fill={ink} fontSize="10.5" {...halo(state, fill)}>
-                    {`w − threshold ${signed(cell.margin)}`}
+        {squares.map(({ g, m, i, j, cell, state, value, fill }) => {
+          const px = x(i);
+          const py = y(j);
+          if (!cell) {
+            return <rect key={`${i}-${j}`} x={px + 1} y={py + 1} width={cw - 2} height={ch - 2} fill="none" stroke={GRID} strokeDasharray="2 4" />;
+          }
+          const found = metricOf(cell, metric.id);
+          const isSelected = selected === cell.cell;
+          const isPinned = pinned === cell.cell;
+          const label = `Killer gain ${gainLabel(g)}, partnerships ${partnershipLabel(m)}: ${hint(cell, metric, found)}`;
+          return (
+            <g
+              key={`${i}-${j}`}
+              role="button"
+              tabIndex={0}
+              aria-label={label}
+              aria-pressed={isSelected}
+              style={{ cursor: 'pointer', outline: 'none' }}
+              onClick={() => onSelect(cell.cell)}
+              onFocus={(e) => setFocused(e.currentTarget.matches(':focus-visible') ? cell.cell : null)}
+              onBlur={() => setFocused((now) => (now === cell.cell ? null : now))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelect(cell.cell);
+                }
+              }}
+            >
+              <title>{label}</title>
+              <rect x={px + 1} y={py + 1} width={cw - 2} height={ch - 2} rx="4" fill={fill} />
+              {state !== 'complete' ? <rect x={px + 1} y={py + 1} width={cw - 2} height={ch - 2} rx="4" fill={`url(#${id}-hatch)`} /> : null}
+              {state !== 'complete' ? <rect x={px + 3} y={py + 3} width={cw - 6} height={ch - 6} rx="3" fill="none" stroke={WARN} strokeWidth="1.5" strokeDasharray="5 3" /> : null}
+              {isSelected || isPinned ? (
+                <rect x={px + 2} y={py + 2} width={cw - 4} height={ch - 4} rx="3" fill="none" stroke={isSelected ? '#ffffff' : INK} strokeWidth={isSelected ? 3.5 : 2.5} strokeDasharray={isSelected ? '' : '1 5'} strokeLinecap="round" />
+              ) : null}
+              {focused === cell.cell ? <rect data-export="skip" x={px - 2} y={py - 2} width={cw + 4} height={ch + 4} rx="6" fill="none" stroke="#5b9dff" strokeWidth="3" pointerEvents="none" /> : null}
+              {isPinned ? (
+                <g>
+                  <circle cx={px + 14} cy={py + 14} r="8.5" fill="#ffffff" />
+                  <text x={px + 14} y={py + 18} textAnchor="middle" fill="#000000" fontSize="11" fontWeight="700">
+                    P
                   </text>
-                ) : null}
-                {state === 'incomplete' ? (
-                  <text x={px + cw / 2} y={py + ch - 9} textAnchor="middle" fill={ink} fontSize="10" fontWeight="700" {...halo(state, fill)}>
-                    INCOMPLETE
-                  </text>
-                ) : null}
-                {isSelected || isPinned ? (
-                  <rect x={px + 2} y={py + 2} width={cw - 4} height={ch - 4} rx="3" fill="none" stroke={isSelected ? '#ffffff' : INK} strokeWidth={isSelected ? 3.5 : 2.5} strokeDasharray={isSelected ? '' : '1 5'} strokeLinecap="round" />
-                ) : null}
-                {focused === cell.cell ? <rect data-export="skip" x={px - 2} y={py - 2} width={cw + 4} height={ch + 4} rx="6" fill="none" stroke="#5b9dff" strokeWidth="3" pointerEvents="none" /> : null}
-                {isPinned ? (
-                  <g>
-                    <circle cx={px + 14} cy={py + 14} r="8.5" fill="#ffffff" />
-                    <text x={px + 14} y={py + 18} textAnchor="middle" fill="#000000" fontSize="11" fontWeight="700">
-                      P
-                    </text>
-                  </g>
-                ) : null}
-              </g>
-            );
-          }),
-        )}
+                </g>
+              ) : null}
+            </g>
+          );
+        })}
 
         {lines.map((line, k) => (
           <g key={`b${k}`} pointerEvents="none">
@@ -191,6 +179,36 @@ export default function Heatmap({ grid, metric, title = metric.label, selected, 
             <path d={path(line)} fill="none" stroke="#ffffff" strokeWidth="3" strokeDasharray="8 6" strokeLinejoin="round" strokeLinecap="round" />
           </g>
         ))}
+
+        {/* the writing on the squares is above the boundary line, so that the line never covers a number */}
+        <g aria-hidden="true" pointerEvents="none">
+          {squares
+            .filter((q) => q.cell)
+            .map(({ i, j, cell, state, value, fill, ink }) => {
+              const px = x(i);
+              const py = y(j);
+              return (
+                <g key={`t${i}-${j}`}>
+                  <text x={px + cw / 2} y={py + ch / 2 - (showBoundary ? 8 : 2)} textAnchor="middle" fill={ink} fontSize="18" fontWeight="700" {...halo(state, fill, showBoundary)}>
+                    {state === 'empty' ? 'no data' : value === null ? '–' : measure(value, metric.scale)}
+                  </text>
+                  <text x={px + cw / 2} y={py + ch / 2 + (showBoundary ? 8 : 15)} textAnchor="middle" fill={ink} fontSize="11.5" {...halo(state, fill, showBoundary)}>
+                    {`${cell.seeds}/${cell.progress.runs} seeds`}
+                  </text>
+                  {showBoundary ? (
+                    <text x={px + cw / 2} y={py + ch / 2 + 23} textAnchor="middle" fill={ink} fontSize="10.5" {...halo(state, fill, showBoundary)}>
+                      {`w − threshold ${signed(cell.margin)}`}
+                    </text>
+                  ) : null}
+                  {state === 'incomplete' ? (
+                    <text x={px + cw / 2} y={py + ch - 9} textAnchor="middle" fill={ink} fontSize="10" fontWeight="700" {...halo(state, fill, showBoundary)}>
+                      INCOMPLETE
+                    </text>
+                  ) : null}
+                </g>
+              );
+            })}
+        </g>
 
         <g transform={`translate(${LEFT} ${legendTop})`}>
           <rect x="0" y="0" width={LEGEND_BAR} height="14" fill={`url(#${id}-scale)`} stroke={GRID} />
