@@ -46,6 +46,7 @@ export function loadEnv(env = process.env) {
     port: integer(env.PORT, DEFAULT_PORT, 0, 65535),
     host: bindAddress(env.BIND_ADDRESS),
     dbPath: dbPath === ":memory:" ? dbPath : path.resolve(ROOT, dbPath),
+    labDbPath: path.resolve(ROOT, env.LAB_DB_PATH ?? "data/lab.sqlite"), // the experiment's results, which the server only reads (npm run lab)
     houseBots: bots.total, // how many; botMix says which ones, or is null to cycle through every example
     botMix: bots.mix,
     houseBotsSet: String(env.HOUSE_BOTS ?? "").trim() !== "", // asked for on purpose, so it replaces the mix the admin saved

@@ -8,7 +8,8 @@
     ".": "./src/index.js",
     "./stats": "./src/stats.js",
     "./store": "./src/store.js",
-    "./summary": "./src/summary.js"
+    "./summary": "./src/summary.js",
+    "./sweep": "./src/sweep.js"
   },
   "scripts": {
     "test": "node --test --test-concurrency=2 \"test/*.test.js\"",

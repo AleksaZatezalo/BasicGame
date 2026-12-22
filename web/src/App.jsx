@@ -18,6 +18,7 @@ import LivesPage from './pages/LivesPage.jsx';
 const PlayPage = lazy(() => import('./pages/PlayPage.jsx'));
 const DocsPage = lazy(() => import('./pages/DocsPage.jsx'));
 const ExamplePage = lazy(() => import('./pages/ExamplePage.jsx'));
+const LabPage = lazy(() => import('./pages/LabPage.jsx'));
 
 class ErrorBoundary extends Component {
   state = { error: null };
@@ -96,6 +97,7 @@ export default function App() {
             <Route path="play" element={<PlayPage />} />
             <Route path="leaderboard" element={<LeaderboardPage />} />
             <Route path="dashboard" element={<DashboardPage />} />
+            <Route path="lab" element={<LabPage />} />
             <Route path="lives" element={<LivesPage />} />
             <Route path="lives/:id" element={<LifePage />} />
             <Route path="docs" element={<DocsLayout />}>

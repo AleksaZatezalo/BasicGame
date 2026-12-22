@@ -44,6 +44,24 @@ test("the built web app is served, with deep links and long caching for hashed a
   }
 });
 
+test("the web app is served from a project that lives under a folder whose name starts with a dot", { timeout: 60_000 }, async () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), ".arena-dot-"));
+  const dist = path.join(parent, "web", "dist");
+  fs.mkdirSync(dist, { recursive: true });
+  fs.writeFileSync(path.join(dist, "index.html"), "<!doctype html><title>Arena</title><div id=root></div>");
+  const srv = await startTestServer({ env: { webDist: dist } });
+  try {
+    for (const url of ["/", "/lab", "/docs/rules"]) {
+      const res = await fetch(srv.url + url);
+      assert.equal(res.status, 200, url);
+      assert.match(await res.text(), /<div id=root>/, url);
+    }
+  } finally {
+    await srv.close();
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
 test("without a build, the root says what to do", { timeout: 60_000 }, async () => {
   const srv = await startTestServer();
   try {

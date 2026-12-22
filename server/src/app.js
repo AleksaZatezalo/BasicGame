@@ -20,19 +20,13 @@ import {
 } from "./auth.js";
 import { loadDocs, loadExamples, templateContext } from "./docs.js";
 import { GameError } from "./game.js";
+import { HttpError } from "./http-error.js";
+import { createLabRouter } from "./lab.js";
 import { strategyKey } from "./sandbox/pool.js";
 import { Limiter } from "./ratelimit.js";
 
 const r1 = (v) => (v == null ? v : Math.round(v * 10) / 10);
 const HOUR = 3_600_000;
-
-class HttpError extends Error {
-  constructor(status, message, extra = {}) {
-    super(message);
-    this.status = status;
-    this.extra = extra;
-  }
-}
 
 const parseId = (value) => {
   const n = Number(value);
@@ -366,6 +360,11 @@ export function createApp({ store, host, validator, ws, env, config, log = () =>
     res.json({ bots: host.setBotCount(req.params.slug, req.body?.count) });
   });
 
+  // ---- the experiment's results (read only) --------------------------------------------------
+
+  const lab = createLabRouter({ dbPath: env.labDbPath, log });
+  app.use("/api/lab", lab);
+
   app.use("/api", (req, res) => {
     throw new HttpError(404, "Not found");
   });
@@ -377,7 +376,9 @@ export function createApp({ store, host, validator, ws, env, config, log = () =>
     app.use(express.static(env.webDist, { index: false, maxAge: "1h", setHeaders: (res, file) => file.includes(`${path.sep}assets${path.sep}`) && res.set("Cache-Control", "public, max-age=31536000, immutable") }));
     app.use((req, res, next) => {
       if ((req.method !== "GET" && req.method !== "HEAD") || req.path === "/ws") return next();
-      res.sendFile(indexFile);
+      // With `root`, only the part below the web folder is checked for dot files; a whole path would not be served
+      // from a project that lives under a folder like ~/.local.
+      res.sendFile("index.html", { root: env.webDist });
     });
   } else {
     app.get("/", (req, res) => {
@@ -409,6 +410,7 @@ export function createApp({ store, host, validator, ws, env, config, log = () =>
 
   app.locals.stop = () => {
     for (const limiter of Object.values(limiters)) limiter.stop();
+    lab.close();
   };
   return app;
 }

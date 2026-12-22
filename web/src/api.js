@@ -85,6 +85,12 @@ export const api = {
 
   docs: () => get('/api/docs'),
   examples: () => get('/api/examples'),
+
+  // The evolution experiment's results (read only, public).
+  labSweeps: (options) => get('/api/lab/sweeps', options),
+  labSweep: (id, options) => get(`/api/lab/sweeps/${encodeURIComponent(id)}`, options),
+  labProgress: (id, options) => get(`/api/lab/sweeps/${encodeURIComponent(id)}/progress`, options),
+  labCell: (id, cell, options) => get(`/api/lab/sweeps/${encodeURIComponent(id)}/cells/${encodeURIComponent(cell)}`, options),
 };
 
 // Docs and examples are static for the lifetime of the server: fetch once per page load.

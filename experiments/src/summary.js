@@ -1,6 +1,6 @@
 import { decode } from "./codec.js";
 import { CAUSES } from "./partnerships.js";
-import { bootstrap, bootstrapMean, continuation, margin, neutralShare, threshold, windowStart } from "./stats.js";
+import { bootstrap, bootstrapMean, bootstrapSeries, continuation, margin, neutralShare, threshold, windowStart } from "./stats.js";
 
 // What a sweep found, summarised from the database: one entry for each cell of the map. Everything is read from the
 // sweep's own stored configuration (the gift's cost and benefit, how many generations count, how the bootstrap runs), not
@@ -23,6 +23,7 @@ export function sweepContext(sweep) {
     benefit: config.giftBenefit,
     cost: config.giftCost,
     tickRate: config.tickRate,
+    generationSeconds: lab.generationSeconds,
     reciprocator: sweep.strategies.indexOf(lab.roles.reciprocator),
     betrayer: sweep.strategies.indexOf(lab.roles.betrayer),
     baseline: neutralShare(sweep.strategies.length),
@@ -44,6 +45,7 @@ export function metricsOf(ctx) {
     label: `${name} share`,
     unit: "share of the population",
     scale: [0, 1],
+    baseline: ctx.baseline, // what a share is when every strategy has the same
     of: (a) => ratio(a.count[i], population * a.generations),
   }));
   const income = (a) => a.food + a.gift + a.own + a.kill;
@@ -56,19 +58,23 @@ export function metricsOf(ctx) {
   ];
 }
 
+const only = (cell) => (cell === undefined ? ["", []] : ["AND r.cell = ?", [cell]]);
+
 /** Each complete run's totals over the window of generations that counts. */
-function windowTotals(store, ctx) {
+function windowTotals(store, ctx, cell) {
   const k = ctx.strategies.length;
+  const [filter, args] = only(cell);
   const rows = store.all(
     `SELECT r.id AS run, r.cell AS cell, r.seed AS seed, sg.strategy AS strategy, COUNT(*) AS generations,
             SUM(sg.count) AS count, SUM(COALESCE(sg.fitness, 0) * sg.count) AS fitness_total, SUM(sg.given) AS given,
             SUM(sg.betrayals) AS betrayals, SUM(sg.alive_seconds) AS alive_seconds, SUM(sg.income_food) AS food,
             SUM(sg.income_gift) AS gift, SUM(sg.income_own) AS own, SUM(sg.income_kill) AS kill
      FROM runs r JOIN strategy_generations sg ON sg.run_id = r.id
-     WHERE r.sweep_id = ? AND r.status = 'complete' AND sg.generation >= ?
+     WHERE r.sweep_id = ? AND r.status = 'complete' AND sg.generation >= ? ${filter}
      GROUP BY r.id, sg.strategy`,
     ctx.sweep.id,
     ctx.window.start,
+    ...args,
   );
   const runs = new Map();
   for (const row of rows) {
@@ -91,7 +97,8 @@ function windowTotals(store, ctx) {
 }
 
 /** What w and the partnerships are made of, for each run: sums over all the generations stored. */
-function partnershipTotals(store, sweepId) {
+function partnershipTotals(store, sweepId, cell) {
+  const [filter, args] = only(cell);
   return store.all(
     `SELECT r.id AS run, r.cell AS cell, COUNT(*) AS generations, SUM(g.w_continuations) AS continuations, SUM(g.w_terminations) AS terminations,
             SUM(g.w_censored) AS censored, SUM(g.w_mass_sum) AS mass_sum, SUM(g.w_mass_n) AS mass_n, SUM(g.separations) AS separations,
@@ -99,16 +106,18 @@ function partnershipTotals(store, sweepId) {
             SUM(g.ended_inactivity) AS inactivity, SUM(g.ended_generation_end) AS generation_end, SUM(g.partnership_ticks) AS ticks,
             SUM(g.exchanges) AS exchanges
      FROM runs r JOIN generations g ON g.run_id = r.id
-     WHERE r.sweep_id = ?
+     WHERE r.sweep_id = ? ${filter}
      GROUP BY r.id`,
     sweepId,
+    ...args,
   );
 }
 
-function aliveSeconds(store, sweepId) {
+function aliveSeconds(store, sweepId, cell) {
+  const [filter, args] = only(cell);
   return new Map(
     store
-      .all("SELECT r.id AS run, SUM(sg.alive_seconds) AS seconds FROM runs r JOIN strategy_generations sg ON sg.run_id = r.id WHERE r.sweep_id = ? GROUP BY r.id", sweepId)
+      .all(`SELECT r.id AS run, SUM(sg.alive_seconds) AS seconds FROM runs r JOIN strategy_generations sg ON sg.run_id = r.id WHERE r.sweep_id = ? ${filter} GROUP BY r.id`, sweepId, ...args)
       .map((r) => [r.run, r.seconds]),
   );
 }
@@ -122,38 +131,41 @@ function addUp(runs) {
 }
 
 /**
- * One entry per cell of the sweep, in the order of the plan:
+ * One entry per cell of the sweep, in the order of the plan (or only the cell `{cell}` asks for):
  *   progress      runs and generations stored, out of those planned; the cell is `complete` when every run is
  *   metrics       for each measure: its mean over the complete runs (seeds) with a bootstrap interval across seeds
  *   w, meanMass, threshold, margin   the prediction, from every generation that is stored (see stats.js)
  *   partnerships  how they ended, how long they lasted, and what the separation clock measured
  */
-export function cellSummaries(store, sweepId) {
+export function cellSummaries(store, sweepId, { cell: wanted } = {}) {
   const sweep = store.sweepById(sweepId);
   if (!sweep) return null;
   const ctx = sweepContext(sweep);
   const metrics = metricsOf(ctx);
   const runsByCell = new Map();
-  for (const run of windowTotals(store, ctx)) (runsByCell.get(run.cell) ?? runsByCell.set(run.cell, []).get(run.cell)).push(run);
+  for (const run of windowTotals(store, ctx, wanted)) (runsByCell.get(run.cell) ?? runsByCell.set(run.cell, []).get(run.cell)).push(run);
 
-  const alive = aliveSeconds(store, sweepId);
+  const alive = aliveSeconds(store, sweepId, wanted);
   const totalsByCell = new Map();
-  for (const run of partnershipTotals(store, sweepId)) {
+  for (const run of partnershipTotals(store, sweepId, wanted)) {
     (totalsByCell.get(run.cell) ?? totalsByCell.set(run.cell, []).get(run.cell)).push({ ...run, alive_seconds: alive.get(run.run) ?? 0 });
   }
 
+  const [filter, args] = only(wanted);
   const progress = new Map(
     store
       .all(
-        `SELECT cell, COUNT(*) AS runs, SUM(status = 'complete') AS complete, SUM(status = 'running') AS running, SUM(status = 'error') AS errors,
+        `SELECT r.cell AS cell, COUNT(*) AS runs, SUM(status = 'complete') AS complete, SUM(status = 'running') AS running, SUM(status = 'error') AS errors,
                 SUM(done) AS generations, SUM(generations) AS planned
-         FROM runs WHERE sweep_id = ? GROUP BY cell`,
+         FROM runs r WHERE r.sweep_id = ? ${filter} GROUP BY r.cell`,
         sweepId,
+        ...args,
       )
       .map((p) => [p.cell, p]),
   );
 
-  return ctx.cells.map(([killerGain, meanPartnership], cell) => {
+  const summaries = ctx.cells.map(([killerGain, meanPartnership], cell) => {
+    if (wanted !== undefined && cell !== wanted) return null;
     const p = progress.get(cell) ?? { runs: 0, complete: 0, running: 0, errors: 0, generations: 0, planned: 0 };
     const complete = runsByCell.get(cell) ?? [];
     const measured = {};
@@ -192,6 +204,100 @@ export function cellSummaries(store, sweepId) {
       },
     };
   });
+  return wanted === undefined ? summaries : summaries.filter(Boolean);
+}
+
+/**
+ * Everything about one cell: its summary (see cellSummaries) and, generation by generation, how the runs went. Each
+ * series has the mean across the runs with its bootstrap band, and the runs themselves (`runs`, in the order of
+ * `seedList`); a run that is still being played is as long as it has got.
+ *   sharesOver                     each strategy's share of the population
+ *   giftIncomeShareOver            the share of all mass gained that came from gifts
+ *   partnershipSecondsOver         how long a partnership lasted, from the first exchange until it ended (any way)
+ *   secondsBetweenSeparationsOver  the player-seconds lived for each separation: what the separation clock measured,
+ *                                  to compare with `configured.meanPartnership`
+ *   income                         mass gained per player per generation from each source, over the window
+ */
+export function cellDetail(store, sweepId, cell) {
+  const sweep = store.sweepById(sweepId);
+  if (!sweep) return null;
+  const ctx = sweepContext(sweep);
+  const [summary] = cellSummaries(store, sweepId, { cell });
+  if (!summary) return null;
+  const k = ctx.strategies.length;
+
+  const runs = store.all("SELECT id, seed, done, status FROM runs WHERE sweep_id = ? AND cell = ? ORDER BY seed", sweepId, cell);
+  const index = new Map(runs.map((r, i) => [r.id, i]));
+  const blank = () => runs.map(() => []);
+  const shares = Array.from({ length: k }, blank);
+  const gift = blank();
+  const length = blank();
+  const between = blank();
+  const aliveIn = new Map(); // run:generation -> player-seconds lived
+
+  const rows = store.all(
+    `SELECT sg.run_id AS run, sg.generation AS generation, sg.strategy AS strategy, sg.count AS count, sg.alive_seconds AS alive,
+            sg.income_food AS food, sg.income_gift AS gift, sg.income_own AS own, sg.income_kill AS kill
+     FROM strategy_generations sg JOIN runs r ON r.id = sg.run_id
+     WHERE r.sweep_id = ? AND r.cell = ? ORDER BY sg.run_id, sg.generation, sg.strategy`,
+    sweepId,
+    cell,
+  );
+  const income = Array.from({ length: k }, () => ({ food: 0, gift: 0, own: 0, kill: 0, count: 0 }));
+  const perGeneration = new Map(); // run:generation -> income of the population
+  for (const row of rows) {
+    const i = index.get(row.run);
+    shares[row.strategy][i][row.generation] = row.count / ctx.population;
+    const key = `${row.run}:${row.generation}`;
+    const total = perGeneration.get(key) ?? { run: i, generation: row.generation, gift: 0, all: 0 };
+    aliveIn.set(key, (aliveIn.get(key) ?? 0) + row.alive);
+    total.gift += row.gift;
+    total.all += row.food + row.gift + row.own + row.kill;
+    perGeneration.set(key, total);
+    if (row.generation >= ctx.window.start) {
+      const sums = income[row.strategy];
+      sums.food += row.food;
+      sums.gift += row.gift;
+      sums.own += row.own;
+      sums.kill += row.kill;
+      sums.count += row.count;
+    }
+  }
+  for (const t of perGeneration.values()) gift[t.run][t.generation] = t.all > 0 ? t.gift / t.all : null;
+
+  const generations = store.all(
+    `SELECT g.run_id AS run, g.generation AS generation, g.partnership_ticks AS ticks, g.separations AS separations,
+            g.ended_separation + g.ended_betrayal + g.ended_third_party + g.ended_inactivity + g.ended_generation_end AS total
+     FROM generations g JOIN runs r ON r.id = g.run_id WHERE r.sweep_id = ? AND r.cell = ? ORDER BY g.run_id, g.generation`,
+    sweepId,
+    cell,
+  );
+  for (const g of generations) {
+    const i = index.get(g.run);
+    length[i][g.generation] = g.total > 0 ? g.ticks / g.total / ctx.tickRate : null;
+    between[i][g.generation] = g.separations > 0 ? (aliveIn.get(`${g.run}:${g.generation}`) ?? 0) / g.separations : null;
+  }
+
+  const band = (series) => ({ ...bootstrapSeries(series, ctx.stats), runs: series });
+  return {
+    ...summary,
+    configured: { meanPartnership: summary.meanPartnership, pairSeparation: summary.meanPartnership / 2 },
+    generations: ctx.generations,
+    window: ctx.window,
+    baseline: ctx.baseline,
+    strategies: ctx.strategies,
+    seedList: runs.map((r) => r.seed),
+    runStatus: runs.map((r) => ({ seed: r.seed, done: r.done, status: r.status })),
+    sharesOver: ctx.strategies.map((name, i) => ({ strategy: name, ...band(shares[i]) })),
+    giftIncomeShareOver: band(gift),
+    partnershipSecondsOver: band(length),
+    secondsBetweenSeparationsOver: band(between),
+    income: ctx.strategies.map((name, i) => {
+      const n = income[i].count;
+      const per = (x) => (n > 0 ? x / n : null);
+      return { strategy: name, players: n, food: per(income[i].food), gift: per(income[i].gift), own: per(income[i].own), kill: per(income[i].kill) };
+    }),
+  };
 }
 
 /** The sweep as a whole: what it is and how far it has got. */
@@ -216,6 +322,7 @@ export function sweepOverview(store, sweep, now = Date.now()) {
     seeds: sweep.seeds.length,
     generations: sweep.generations,
     population: sweep.population,
+    generationSeconds: ctx.generationSeconds,
     window: ctx.window,
     baseline: ctx.baseline,
     roles: { reciprocator: ctx.reciprocator, betrayer: ctx.betrayer },

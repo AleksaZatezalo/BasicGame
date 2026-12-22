@@ -98,11 +98,28 @@ test("a band: the mean of each generation, and an interval from the same draws o
   assert.deepEqual([band.lo[0], band.hi[0]], [0.25, 0.25], "no spread among the seeds: none in the band");
   band.mean.forEach((m, g) => assert.ok(band.lo[g] <= m && m <= band.hi[g]));
   assert.ok(band.hi[1] - band.lo[1] > 0);
-  assert.equal(band.n, 4);
+  assert.deepEqual(band.n, [4, 4, 4]);
   // at a point, the band is the bootstrap of that column
-  assert.deepEqual([band.lo[1], band.hi[1]], [bootstrapMean([0.3, 0.4, 0.2, 0.5], options).lo, bootstrapMean([0.3, 0.4, 0.2, 0.5], options).hi]);
-  assert.deepEqual(bootstrapSeries([[1, 2]], options), { mean: [1, 2], lo: [null, null], hi: [null, null], n: 1 });
-  assert.deepEqual(bootstrapSeries([], options), { mean: [], lo: [], hi: [], n: 0 });
+  const column = bootstrapMean([0.3, 0.4, 0.2, 0.5], options);
+  assert.deepEqual([band.lo[1], band.hi[1]], [column.lo, column.hi]);
+  assert.deepEqual(bootstrapSeries([[1, 2]], options), { mean: [1, 2], lo: [null, null], hi: [null, null], n: [1, 1] });
+  assert.deepEqual(bootstrapSeries([], options), { mean: [], lo: [], hi: [], n: [] });
+});
+
+test("a band of runs that are not all the same length, or that have nothing to say at some point, uses the runs that do", () => {
+  const series = [[0.1, 0.2, 0.3, 0.4], [0.3, 0.2], [0.2, null, 0.5, undefined], [0.4, 0.2]];
+  const band = bootstrapSeries(series, options);
+  assert.deepEqual(band.n, [4, 3, 2, 1]);
+  near(band.mean[0], 0.25);
+  near(band.mean[1], 0.2);
+  near(band.mean[2], 0.4);
+  assert.equal(band.mean[3], 0.4);
+  assert.deepEqual([band.lo[3], band.hi[3]], [null, null], "one run is not an interval");
+  near(band.lo[1], 0.2);
+  near(band.hi[1], 0.2);
+  const alone = bootstrapMean([0.3, 0.5], options);
+  assert.deepEqual([band.lo[2], band.hi[2]], [alone.lo, alone.hi], "and the same draws as a bootstrap of those two");
+  assert.deepEqual(bootstrapSeries([[null, null], [null]], options), { mean: [null, null], lo: [null, null], hi: [null, null], n: [0, 0] });
 });
 
 // ---- reciprocity survival ----------------------------------------------------------------------------

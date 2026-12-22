@@ -56,31 +56,35 @@ export function bootstrap(items, statistic, { resamples, confidence, seed }) {
 export const bootstrapMean = (values, options) => bootstrap(values, mean, options);
 
 /**
- * The mean over the runs of each generation, with a bootstrap interval around it. `series` holds one array per run,
- * all of the same length. Every generation is resampled with the same draws of runs, so the band is one
- * statement about the runs and not a different sample at each point.
+ * The mean over the runs of each generation, with a bootstrap interval around it. `series` holds one array per run;
+ * a run may be shorter than the others (it is still being played) and an entry may be null (nothing to measure that
+ * generation), and those runs are left out of that generation. Every generation with the same number of runs is
+ * resampled with the same draws, so the band is one statement about the runs and not a different sample at each
+ * point. `n` says how many runs each generation's mean is made from.
  */
 export function bootstrapSeries(series, { resamples, confidence, seed }) {
-  const n = series.length;
-  if (n === 0) return { mean: [], lo: [], hi: [], n };
-  const length = series[0].length;
-  const means = new Array(length);
-  const lo = new Array(length).fill(null);
-  const hi = new Array(length).fill(null);
-  for (let g = 0; g < length; g++) means[g] = mean(series.map((s) => s[g]));
-  if (n < 2) return { mean: means, lo, hi, n };
-  const idx = resampleIndices(n, resamples, seed);
+  const length = series.reduce((m, s) => Math.max(m, s.length), 0);
+  const out = { mean: new Array(length).fill(null), lo: new Array(length).fill(null), hi: new Array(length).fill(null), n: new Array(length).fill(0) };
+  const draws = new Map(); // how many runs -> the indices to resample them with
   const statistics = new Float64Array(resamples);
   for (let g = 0; g < length; g++) {
-    const column = series.map((s) => s[g]);
+    const column = [];
+    for (const s of series) if (Number.isFinite(s[g])) column.push(s[g]);
+    const n = column.length;
+    out.n[g] = n;
+    if (n === 0) continue;
+    out.mean[g] = mean(column);
+    if (n < 2) continue;
+    let idx = draws.get(n);
+    if (!idx) draws.set(n, (idx = resampleIndices(n, resamples, seed)));
     for (let r = 0; r < resamples; r++) {
       let sum = 0;
       for (let j = 0; j < n; j++) sum += column[idx[r * n + j]];
       statistics[r] = sum / n;
     }
-    [lo[g], hi[g]] = interval(statistics, confidence);
+    [out.lo[g], out.hi[g]] = interval(statistics, confidence);
   }
-  return { mean: means, lo, hi, n };
+  return out;
 }
 
 // ---- reciprocity survival ----------------------------------------------------------------------------

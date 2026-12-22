@@ -4,7 +4,8 @@ import { CONFIG } from "@arena/shared";
 import { LabStore } from "../src/store.js";
 import { bootstrap, bootstrapMean, continuation, threshold } from "../src/stats.js";
 import { openSweep, planSweep } from "../src/sweep.js";
-import { cellSummaries, metricsOf, sweepContext, sweepOverview } from "../src/summary.js";
+import { cellDetail, cellSummaries, metricsOf, sweepContext, sweepOverview } from "../src/summary.js";
+import { bootstrapSeries } from "../src/stats.js";
 import { fakeRecord, tiny } from "./helpers.js";
 
 const GIT = { commit: "d".repeat(40), dirty: false };
@@ -216,5 +217,107 @@ test("the overview says what the sweep is and how far it has got, and whether it
   assert.equal(o.progress.running, false, "it has not been heard from for a long time");
   store.endSession(id, 1_020_000);
   assert.equal(sweepOverview(store, store.sweepById(id), 1_021_000).progress.running, false);
+  store.close();
+});
+
+// ---- one cell in detail --------------------------------------------------------------------------------
+
+test("a cell in detail: the share of each strategy in every generation, as the mean over seeds with a band, and the seeds themselves", () => {
+  const tft = { 1: [1, 2, 3, 4], 2: [2, 2, 2, 2], 3: [0, 4, 4, 6] };
+  const { store, id } = build((cell, seed, g) => ({ counts: [8 - tft[seed][g] - 1, 0, tft[seed][g], 1] }));
+  const d = cellDetail(store, id, 2);
+  assert.deepEqual([d.cell, d.killerGain, d.meanPartnership], [2, 1, 15]);
+  assert.deepEqual(d.seedList, [1, 2, 3]);
+  assert.deepEqual(d.strategies, CONFIG.lab.strategies);
+  assert.equal(d.generations, GENERATIONS);
+  assert.deepEqual(d.window, { start: 3, generations: 1 });
+  assert.equal(d.baseline, 0.25);
+  const t = d.sharesOver[2];
+  assert.equal(t.strategy, "TFT");
+  assert.deepEqual(t.runs, [[1 / 8, 2 / 8, 3 / 8, 4 / 8], [2 / 8, 2 / 8, 2 / 8, 2 / 8], [0, 4 / 8, 4 / 8, 6 / 8]]);
+  near(t.mean[0], (1 / 8 + 2 / 8 + 0) / 3);
+  near(t.mean[3], (4 / 8 + 2 / 8 + 6 / 8) / 3);
+  assert.deepEqual(t.n, [3, 3, 3, 3]);
+  const options = sweepContext(store.sweepById(id)).stats;
+  assert.deepEqual({ mean: t.mean, lo: t.lo, hi: t.hi, n: t.n }, bootstrapSeries(t.runs, options));
+  assert.deepEqual([t.lo[1], t.hi[1]].map((v) => v === 2 / 8 || v > 0), [true, true]);
+  for (let g = 0; g < GENERATIONS; g++) near(d.sharesOver.reduce((sum, s) => sum + s.mean[g], 0), 1, 1e-12, "the shares add up to one");
+  // and it is the cell's summary as well
+  assert.deepEqual(d.metrics, cellSummaries(store, id)[2].metrics);
+  store.close();
+});
+
+test("a cell that is still being played has shorter runs, and the band says how many each point is made from", () => {
+  const { store, id } = build(() => ({ counts: counts(2) }), { upTo: (run) => (run.cell === 0 ? [4, 2, 3][run.seed - 1] : GENERATIONS) });
+  const d = cellDetail(store, id, 0);
+  assert.deepEqual(d.sharesOver[2].n, [3, 3, 2, 1]);
+  assert.deepEqual(d.sharesOver[2].runs.map((r) => r.length), [4, 2, 3]);
+  assert.deepEqual(d.runStatus.map((r) => [r.seed, r.done, r.status]), [[1, 4, "complete"], [2, 2, "running"], [3, 3, "running"]]);
+  store.close();
+});
+
+test("gift income as a share of all income, and how long partnerships lasted, generation by generation", () => {
+  const { store, id } = build((cell, seed, g) => ({
+    counts: counts(2),
+    strategy: g === 1 ? { 0: { food: 100, gift: 100 }, 2: { food: 200, gift: 100, own: 50, kill: 50 } } : g === 2 ? { 0: { food: 100 } } : {},
+    ended: g === 3 ? { separation: 3, inactivity: 1 } : {},
+    partnershipTicks: g === 3 ? 4 * 200 : 0,
+  }));
+  const d = cellDetail(store, id, 1);
+  assert.deepEqual(d.giftIncomeShareOver.runs[0], [null, 200 / 600, 0, null], "no income at all is nothing to say, no gift income is zero");
+  assert.deepEqual(d.giftIncomeShareOver.n, [0, 3, 3, 0]);
+  assert.deepEqual(d.partnershipSecondsOver.runs[0], [null, null, null, 200 / CONFIG.tickRate]);
+  near(d.partnershipSecondsOver.mean[3], 200 / CONFIG.tickRate);
+  assert.deepEqual(d.configured, { meanPartnership: 240, pairSeparation: 120 });
+  store.close();
+});
+
+test("the time between separations is the player-seconds lived for each separation, generation by generation", () => {
+  const lived = { 0: { aliveSeconds: 10 }, 1: { aliveSeconds: 20 }, 2: { aliveSeconds: 30 }, 3: { aliveSeconds: 40 } }; // 100 in all
+  const { store, id } = build((cell, seed, g) => ({ counts: counts(2), strategy: lived, separations: [2, 4, 0, 5][g] }));
+  const d = cellDetail(store, id, 0);
+  assert.deepEqual(d.secondsBetweenSeparationsOver.runs[0], [50, 25, null, 20]);
+  assert.deepEqual(d.secondsBetweenSeparationsOver.n, [3, 3, 0, 3]);
+  assert.deepEqual(d.secondsBetweenSeparationsOver.mean, [50, 25, null, 20]);
+  store.close();
+});
+
+test("the shares have a neutral level that the map can mark, and the other measures do not", () => {
+  const { store, id } = build(() => ({ counts: counts(2) }), { seeds: 1 });
+  const metrics = metricsOf(sweepContext(store.sweepById(id)));
+  assert.deepEqual(metrics.filter((m) => m.baseline !== undefined).map((m) => [m.id, m.baseline]), CONFIG.lab.strategies.map((name) => [`share:${name}`, 0.25]));
+  store.close();
+});
+
+test("income by source is per player and per generation, over the window", () => {
+  const { store, id } = build((cell, seed, g) => ({
+    counts: [2, 2, 2, 2],
+    strategy: g === 3 ? { 0: { food: 40, gift: 20 }, 3: { kill: 30, gift: 10 } } : { 0: { food: 9999 } },
+  }));
+  const d = cellDetail(store, id, 0);
+  const [allc, alld, , betrayer] = d.income;
+  assert.deepEqual([allc.strategy, allc.players, allc.food, allc.gift, allc.own, allc.kill], ["ALLC", 2 * 3, 40 / 2, 20 / 2, 0, 0], "over the three runs' last generation: 2 players each");
+  assert.deepEqual([betrayer.kill, betrayer.gift], [15, 5]);
+  assert.equal(alld.food, 0);
+  store.close();
+});
+
+test("a cell that is not in the sweep has no detail, and a cell with no data has empty series", () => {
+  const { store, id } = build(() => ({ counts: counts(2) }), { upTo: () => 0 });
+  assert.equal(cellDetail(store, id, 9), null);
+  assert.equal(cellDetail(store, 99, 0), null);
+  const d = cellDetail(store, id, 0);
+  assert.deepEqual(d.sharesOver[2].mean, []);
+  assert.deepEqual(d.sharesOver[2].runs, [[], [], []]);
+  assert.equal(d.complete, false);
+  store.close();
+});
+
+test("one cell can be summarised on its own, with the same numbers as when all of them are", () => {
+  const { store, id } = build((cell, seed, g) => ({ counts: counts(1 + seed), w: { continuations: cell + 1, terminations: 2, massSum: 500, massN: 2 } }));
+  const all = cellSummaries(store, id);
+  for (const cell of [0, 1, 2, 3]) assert.deepEqual(cellSummaries(store, id, { cell }), [all[cell]]);
+  assert.deepEqual(cellSummaries(store, id, { cell: 17 }), []);
+  assert.equal(cellSummaries(store, 99), null);
   store.close();
 });

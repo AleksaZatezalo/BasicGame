@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@arena/engine": "*",
+    "@arena/experiments": "*",
     "@arena/shared": "*",
     "express": "^5.3.0",
     "pyodide": "^314.0.8",
