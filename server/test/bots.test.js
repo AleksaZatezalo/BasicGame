@@ -59,7 +59,7 @@ test("a bad HOUSE_BOTS says what a good one looks like, and what the examples ar
     assert.throws(() => parseBots(bad), /HOUSE_BOTS/, bad);
   }
   assert.throws(() => parseBots("hunter:150,forager:51"), /asks for 201 bots; the most is 200/);
-  assert.throws(() => loadEnv({ HOUSE_BOTS: "20 bots" }), /HOUSE_BOTS: "20 bots" is not a bot.*friendly_tft:10/);
+  assert.throws(() => loadEnv({ HOUSE_BOTS: "20 bots" }), /HOUSE_BOTS: "20 bots" is not a bot.*hunter:10/);
   assert.throws(() => planBots(parseBots("hunter,nosuch,alsonot"), examples), /"nosuch", "alsonot", which are not examples\. The examples are: .*hunter/);
   assert.throws(() => planBots(parseBots("nosuch"), examples), /"nosuch", which is not an example/);
   assert.throws(() => planBots(parseBots("many"), examples), /HOUSE_BOTS names "many", which is not an example/, "a word is a bot name, so a misspelt number lands here");

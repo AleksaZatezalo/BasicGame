@@ -71,9 +71,9 @@ The temptation is the **free rider**: a cell that takes gifts and gives nothing 
 
 ## Reciprocity and repeated games
 
-*Examples: [Tit For Tat](/docs/examples/tit_for_tat), [Friendly TFT](/docs/examples/friendly_tft)*
+*Examples: [Tit For Tat](/docs/examples/tit_for_tat), [Hunting Friendly Tit For Tat](/docs/examples/hunting_friendly_tit_for_tat)*
 
-In a one-shot game the rational move against a stranger is to defect. In a **repeated game** the future changes that: if you will meet again, a gift can buy later gifts. Axelrod's famous tournaments found that the simplest rule did best: start friendly, then do what the other did last. Tit For Tat here repays a gift with a gift and does nothing else. Friendly TFT adds the friendly start: it opens with a gift to any player at least 80% of its size, and hunts the ones that are smaller.
+In a one-shot game the rational move against a stranger is to defect. In a **repeated game** the future changes that: if you will meet again, a gift can buy later gifts. Axelrod's famous tournaments found that the simplest rule did best: start friendly, then do what the other did last. Tit For Tat here repays a gift with a gift and does nothing else. Hunting Friendly Tit For Tat adds the friendly start and plays it with every player it can't eat: it opens with a gift, then repays gifts one for one. The players it can eat, it hunts.
 
 Two features of the arena stand between the textbook and the game.
 

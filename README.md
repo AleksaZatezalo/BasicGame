@@ -18,7 +18,7 @@ npm start          # open http://localhost:3737
 
 Then: register, open **Play**, choose an example (Forager is a gentle first one), press **Validate**, **Save as new version** and **Spawn**, and watch your blob. When it is eaten the post-mortem tells you who ate it and what your strategy believed at the time.
 
-You don't need an account, or a blob, to watch: the arena at `/` shows the live field to everyone. Click a blob, or its name on the leaderboard, to pin the camera to it. The arena starts with 20 house bots; choose how many, or which ones, with `npm start -- --bots 30` or `npm start -- --bots friendly_tft:10,hunter:5` (details under [Running](#running)).
+You don't need an account, or a blob, to watch: the arena at `/` shows the live field to everyone. Click a blob, or its name on the leaderboard, to pin the camera to it. The arena starts with 20 house bots; choose how many, or which ones, with `npm start -- --bots 30` or `npm start -- --bots hunter:10,forager:5` (details under [Running](#running)).
 
 The first start takes a few seconds while the strategy sandbox boots. If something else already uses port 3737, pick another: `PORT=4000 npm start`. The server accepts connections from this machine only; see [`BIND_ADDRESS`](#running) before changing that, because it runs code that other people upload.
 
@@ -71,7 +71,7 @@ The numbers are the defaults in `shared/config.js`. The website's **Docs → Rul
 A strategy is one Python file that defines `NAME` and `tick`:
 
 ```python
-NAME = "My Strategy"        # 1-16 characters: letters, digits, space, _ - .
+NAME = "My Strategy"        # 1-32 characters: letters, digits, space, _ - .
 
 def tick(view, mem, rng):   # called 5 times a second
     return {"move": 0.0}    # any of "move", "split", "eject"; or None to keep the last move
@@ -179,7 +179,7 @@ Docs are Markdown files in `docs/`, and numbers in them are `{{tokens}}` that th
 | `hunter` | intermediate | Chases the nearest edible cell and splits to lunge when it's in reach | predator-prey, pursuit-evasion |
 | `patch_bandit` | intermediate | Keeps a Beta belief per patch and samples it to pick where to graze | exploration vs exploitation, Thompson sampling |
 | `tit_for_tat` | intermediate | Feeds whoever fed it last, ignores everyone else | reciprocity, repeated games |
-| `friendly_tft` | intermediate | Opens with a gift to any player at least 80% of its size, repays gifts one for one, gives nothing to a taker; hunts every player that is smaller | tit-for-tat, niceness, reciprocity, predator-prey |
+| `hunting_friendly_tit_for_tat` | intermediate | Hunts every cell it can eat; with everyone else it plays friendly tit for tat: opens with a gift, repays gifts one for one, gives nothing to a taker | tit-for-tat, niceness, reciprocity, predator-prey |
 | `resident` | intermediate | Holds one patch, chases smaller intruders, flees bigger ones, rests the patch to let it regrow | territoriality, Hawk-Dove-Bourgeois, the commons |
 | `bayes_trader` | advanced | Gives to neighbours it expects to repay; learns about each neighbour and about strangers | Bayesian updating, trust game, reputation |
 | `kingmaker` | advanced | Feeds the runner-up so the leader can't eat it | balance of power, collective action |
@@ -202,11 +202,11 @@ Several rules exist for game-theory reasons, so don't simplify them away.
 
 ### What the examples do together (early observations)
 
-From a few headless runs (`server/scripts/simulate.js`, 27 blobs, 10 to 15 simulated minutes, a handful of seeds). These are observations, not tuning:
+From a few headless runs of `server/scripts/simulate.js`: every example with 3 copies each (30 blobs), 10 simulated minutes, seeds 1 to 3, unless a bullet says otherwise. These are observations, not tuning:
 
-- Predation works as designed: the Wanderer control is eaten every 30 to 40 s, and Hunters collect most of those kills. Every strategy that looks at its surroundings out-grows it.
-- **Cooperation happens, but doesn't clearly pay.** In a mixed arena only Bayes Trader, Kingmaker and Friendly TFT give anything. Bayes Traders mostly feed each other (about 340 of 450 mass given in one run), because strangers rarely repay and the learned prior falls. Tit For Tat is never given anything, so it never gives. Friendly TFT is the nice opener: in three runs of 15 blobs for 600 simulated seconds it and Bayes Trader traded 340 to 860 mass each way, and neither finished heavier than the Forager (Friendly TFT's mean mass was 491 to 692 against 700 to 791). Against 8 Free Riders, 8 Friendly TFTs gave 340 mass in all, which is one opening gift per Free Rider met, and nothing after that. The Free Riders finished heavier (697 against 575). A newcomer at 100 mass is prey to anything grown: in a run of 12 Friendly TFTs all 13 deaths were one copy hunting another's respawn. Gifting costs 17% and the upkeep saving is modest, so it doesn't clearly pay yet. Whether to strengthen the incentive is a design decision, not a bug.
-- The commons effect depends on the neighbourhood: a Resident that never rests did much worse than one that does on one seed and slightly better on another.
+- Predation works as designed: the Wanderer control lasts 29 to 43 s on average and was eaten 37 to 49 times in 10 minutes. The kills are spread out: Hunter, Resident and Hunting Friendly Tit For Tat took about half of them between them, and every other strategy ate at least one. Every strategy that looks at its surroundings out-grows it (mean mass 146 to 257 for the Wanderer, 311 to 853 for the rest).
+- **Cooperation happens, but doesn't clearly pay.** In the full mix only Bayes Trader, Kingmaker, Tit For Tat and Hunting Friendly Tit For Tat give anything. Tit For Tat gives only after it is given something, and the friendly opener is what feeds it: it repaid 20 to 420 mass to it. Bayes Traders gave 290 to 1,210 mass a run, a fifth to a half of it to other Bayes Traders, because strangers rarely repay and the learned prior falls. Hunting Friendly Tit For Tat is the nice opener. In three runs of 15 blobs (5 each of it, Bayes Trader and Forager) for 600 simulated seconds it and Bayes Trader traded 410 to 970 mass each way, and neither finished heavier than the Forager (its mean mass was 440 to 620 against 661 to 753). Against 8 Free Riders, 8 copies put 230 to 450 mass into Free Riders' hands in 600 s (some of it stray pellets that missed their target and were picked up later), against 2,360 to 6,020 among themselves, and the Free Riders finished heavier in all three runs (mean mass 632 to 714 against 448 to 544). In runs of 12 copies every death (10, 12 and 13 in 600 s) was one copy eating another: a copy hunts a trading partner as soon as it is 20% heavier. Gifting costs 17% and the upkeep saving is modest, so it doesn't clearly pay yet. Whether to strengthen the incentive is a design decision, not a bug.
+- The commons effect is small in this crowd: a Resident that never rests the patch finished 6 to 47 mass lighter than one that does (mean mass 619 to 681 against 658 to 687, with three extra copies of the never-resting variant, same three seeds).
 
 ## Architecture
 
@@ -284,7 +284,7 @@ For development open http://localhost:5173: Vite proxies `/api` and `/ws` to the
 | `PORT` | `3737` | HTTP and WebSocket port |
 | `BIND_ADDRESS` | `127.0.0.1` | which address to listen on. The default accepts connections from this machine only. `0.0.0.0` accepts them from the network (needed inside a container); the server then logs a warning, because anyone who can reach it can register and upload code |
 | `DB_PATH` | `data/arena.db` | SQLite file, created on first run |
-| `HOUSE_BOTS` | `20` | the house bots: a number (`0` for an empty arena), or a list of examples with counts such as `friendly_tft:10,hunter:5`. See below. `npm start -- --bots ...` sets the same thing |
+| `HOUSE_BOTS` | `20` | the house bots: a number (`0` for an empty arena), or a list of examples with counts such as `hunter:10,forager:5`. See below. `npm start -- --bots ...` sets the same thing |
 | `SANDBOX_PROCS` | `min(4, cores - 1)` | strategy sandbox processes for the arena; each uses about 190 MB (plus one more for upload checks) |
 | `TRUST_PROXY` | off | number of reverse proxies in front of the server (`1` for the usual one), so that rate limits and the per-address WebSocket cap see real client addresses and cookies are `Secure` over HTTPS |
 | `REGISTER_LIMIT` | `30` | sign-ups per address per hour |
@@ -295,7 +295,7 @@ The house bots are what makes a fresh arena busy. Choose them when you start the
 
 ```bash
 npm start -- --bots 50                          # 50 bots, cycling through every example
-npm start -- --bots friendly_tft:10,hunter:5    # exactly 10 Friendly TFT and 5 Hunters
+npm start -- --bots hunter:10,forager:5         # exactly 10 Hunters and 5 Foragers
 HOUSE_BOTS=0 npm start                          # nobody but real players
 HOUSE_BOTS=hunter npm run dev                   # one Hunter (the flag is for npm start; dev takes the variable)
 ```

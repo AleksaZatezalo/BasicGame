@@ -33,7 +33,7 @@ LIMITS = {
     "max_source_bytes": 20480,
     "max_print_lines": 10,  # per call; the server keeps the last 50 overall
     "max_print_chars": 200,
-    "max_name": 16,
+    "max_name": 32,
 }
 
 ALLOWED_IMPORTS = ("math", "statistics", "collections", "itertools", "functools", "heapq", "bisect")

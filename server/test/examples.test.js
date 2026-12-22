@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const { examples, problems } = loadExamples(path.join(ROOT, "examples"));
-const NAMES = ["wanderer", "forager", "hunter", "patch_bandit", "tit_for_tat", "free_rider", "friendly_tft", "bayes_trader", "kingmaker", "resident"];
+const NAMES = ["wanderer", "forager", "hunter", "patch_bandit", "tit_for_tat", "free_rider", "hunting_friendly_tit_for_tat", "bayes_trader", "kingmaker", "resident"];
 
 let pool;
 before(async () => {

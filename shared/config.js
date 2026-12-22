@@ -75,7 +75,7 @@ export const CONFIG = deepFreeze({
     maxPrintLines: 50, // kept per life
     maxPrintLinesPerCall: 10,
     maxPrintChars: 200,
-    maxNameLength: 16,
+    maxNameLength: 32,
   },
 
   record: {

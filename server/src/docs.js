@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const DOC_PAGES = ["rules", "strategy-api", "concepts"];
-const EXAMPLE_ORDER = ["wanderer", "forager", "hunter", "patch_bandit", "tit_for_tat", "free_rider", "friendly_tft", "bayes_trader", "kingmaker", "resident"];
+const EXAMPLE_ORDER = ["wanderer", "forager", "hunter", "patch_bandit", "tit_for_tat", "free_rider", "hunting_friendly_tit_for_tat", "bayes_trader", "kingmaker", "resident"];
 const LEVELS = new Set(["beginner", "intermediate", "advanced"]);
 
 const round = (v) => Math.round(v * 100) / 100;

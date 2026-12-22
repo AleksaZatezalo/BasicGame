@@ -15,7 +15,7 @@ export const DEFAULT_CONFIG = {
     maxSourceBytes: 20480,
     maxMemBytes: 8192,
     maxCallMs: 10,
-    maxNameLength: 16,
+    maxNameLength: 32,
     maxPrintLines: 50,
   },
 };

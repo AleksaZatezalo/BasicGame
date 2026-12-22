@@ -5,7 +5,7 @@ export const MAX_BOTS = 200;
 
 /**
  * The HOUSE_BOTS setting. Either a number, meaning that many bots that cycle through every
- * example, or a list such as "friendly_tft:10,hunter:5,free_rider" meaning exactly those
+ * example, or a list such as "hunter:10,forager:5,free_rider" meaning exactly those
  * (a bare name is one bot). Returns { total, mix }; `mix` is null for a plain number.
  */
 export function parseBots(value, fallback = 20) {
@@ -24,7 +24,7 @@ export function parseBots(value, fallback = 20) {
     if (entry === "") continue;
     const match = /^([a-z0-9_]+)\s*(?::\s*(\d+))?$/i.exec(entry);
     if (!match) {
-      throw new Error(`HOUSE_BOTS: "${entry}" is not a bot. Write a number (20), or names with optional counts (friendly_tft:10,hunter:5,free_rider)`);
+      throw new Error(`HOUSE_BOTS: "${entry}" is not a bot. Write a number (20), or names with optional counts (hunter:10,forager:5,free_rider)`);
     }
     const slug = match[1].toLowerCase();
     counts.set(slug, (counts.get(slug) ?? 0) + (match[2] === undefined ? 1 : Number(match[2])));
