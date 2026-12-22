@@ -8,7 +8,7 @@
 import { EXPERIMENT } from "@arena/shared";
 import { END_REASONS } from "./metrics.js";
 import { bootstrapMean, bootstrapStatistic, mean, rngFor } from "./stats.js";
-import { estimateContinuation, margin, threshold } from "./theory.js";
+import { addSums, continuationFrom, margin, sumRows, threshold } from "./theory.js";
 
 const num = (v) => (typeof v === "bigint" ? Number(v) : v);
 
@@ -30,7 +30,7 @@ const ph = (n) => Array.from({ length: n }, () => "?").join(", ");
 
 // ---- sweeps ----------------------------------------------------------------------------------------
 
-function describe(row) {
+function describe(row, { full = false } = {}) {
   const c = row.config;
   return {
     id: num(row.id),
@@ -47,14 +47,16 @@ function describe(row) {
     population: c.experiment.population,
     generationSeconds: c.experiment.generationSeconds,
     timeoutSeconds: c.experiment.timeoutSeconds,
+    mutationRate: c.experiment.mutationRate,
     rules: { benefit: c.engine.eject.giftBenefit, cost: c.engine.eject.giftCost },
+    ...(full ? { config: c } : {}),
   };
 }
 
-/** A sweep by name or id, or null. */
-export function getSweep(store, ref) {
+/** A sweep by name or id, or null. With `full`, it carries the whole config it was run with. */
+export function getSweep(store, ref, options) {
   const row = store.findSweep(ref);
-  return row ? describe(row) : null;
+  return row ? describe(row, options) : null;
 }
 
 export function listSweeps(store, options) {
@@ -75,15 +77,16 @@ export function progress(store, sweepId, { now = new Date(), live = EXPERIMENT.l
   const t = store
     .prepare(
       `SELECT COUNT(*) AS runs, COALESCE(SUM(completed >= generations), 0) AS done, COALESCE(SUM(completed > 0 AND completed < generations), 0) AS partial,
-              COALESCE(SUM(completed), 0) AS gens, COALESCE(SUM(generations), 0) AS total
+              COALESCE(SUM(completed), 0) AS gens, COALESCE(SUM(generations), 0) AS total, MAX(updated_at) AS last
        FROM runs WHERE sweep_id = ?`,
     )
     .get(sweepId);
-  const last = store.prepare("SELECT MAX(g.stored_at) AS at FROM generations g JOIN runs r ON r.id = g.run_id WHERE r.sweep_id = ?").get(sweepId).at;
+  const last = t.last ?? null;
   const since = new Date(now.getTime() - live.rateWindowSeconds * 1000).toISOString();
   const recent = store
-    .prepare("SELECT COUNT(*) AS n, MIN(g.stored_at) AS first FROM generations g JOIN runs r ON r.id = g.run_id WHERE r.sweep_id = ? AND g.stored_at >= ?")
-    .get(sweepId, since);
+    // INDEXED BY: only the generations of the last few minutes are looked at, however many have been stored in all
+    .prepare("SELECT COUNT(*) AS n, MIN(stored_at) AS first FROM generations INDEXED BY generations_by_time WHERE stored_at >= ? AND run_id IN (SELECT id FROM runs WHERE sweep_id = ?)")
+    .get(since, sweepId);
   const idle = last ? (now.getTime() - new Date(last).getTime()) / 1000 : Infinity;
   const active = idle < live.activeSeconds;
   const window = recent.first ? Math.max(1, (now.getTime() - new Date(recent.first).getTime()) / 1000) : null;
@@ -97,7 +100,7 @@ export function progress(store, sweepId, { now = new Date(), live = EXPERIMENT.l
     generationsTotal: num(t.total),
     complete: num(t.runs) > 0 && num(t.done) === num(t.runs),
     active,
-    lastStoredAt: last ?? null,
+    lastStoredAt: last,
     generationsPerMinute: rate === null ? null : rate * 60,
     secondsRemaining: rate !== null && rate > 0 && remaining > 0 ? remaining / rate : null,
   };
@@ -144,16 +147,22 @@ function tailRuns(store, sweep, tail) {
   return [...runs.values()];
 }
 
-// Per finished run: the partnership rows (all generations), in the shape theory.js wants.
-function partnershipRows(store, sweepId) {
-  const rows = store
-    .prepare(
-      `SELECT p.run_id AS run, p.reason AS reason, p.betrayer AS betrayer, SUM(p.n) AS n, SUM(p.duration) AS duration,
-              SUM(p.exchanges) AS exchanges, SUM(p.mass) AS mass, SUM(p.mass_n) AS massN
-       FROM partnership_stats p JOIN runs r ON r.id = p.run_id
-       WHERE r.sweep_id = ? AND r.completed >= r.generations GROUP BY p.run_id, p.reason, p.betrayer`,
-    )
-    .all(sweepId);
+// Per finished run (of a sweep, or of the given runs): the partnership rows, summed over all its generations, in the shape theory.js wants.
+function partnershipRows(store, sweepId, runIds = null) {
+  const rows = (
+    runIds === null
+      ? store
+          .prepare(
+            `SELECT p.run_id AS run, p.reason, p.betrayer, p.n, p.duration, p.exchanges, p.mass, p.mass_n AS massN
+             FROM run_partnerships p JOIN runs r ON r.id = p.run_id WHERE r.sweep_id = ? AND r.completed >= r.generations`,
+          )
+          .all(sweepId)
+      : runIds.length === 0
+        ? []
+        : store.db
+            .prepare(`SELECT run_id AS run, reason, betrayer, n, duration, exchanges, mass, mass_n AS massN FROM run_partnerships WHERE run_id IN (${ph(runIds.length)})`)
+            .all(...runIds)
+  );
   const byRun = new Map();
   for (const row of rows) {
     const list = byRun.get(num(row.run)) ?? [];
@@ -171,13 +180,14 @@ function theoryFor(sweep, killerGain, meanPartnership, perSeedRows, options) {
   const rules = { benefit: sweep.rules.benefit, cost: sweep.rules.cost, killerGain };
   const key = cellKey(sweep, killerGain, meanPartnership);
   const resample = (name) => ({ resamples: options.bootstrapResamples, confidence: options.confidence, rng: rngFor(`${key}|${name}`) });
-  const pooled = estimateContinuation(perSeedRows.flat());
+  const seeds = perSeedRows.map(sumRows);
+  const pooled = continuationFrom(addSums(seeds));
   const needed = threshold({ ...rules, partnerMass: pooled.partnerMass });
   return {
-    w: bootstrapStatistic(perSeedRows, (sample) => estimateContinuation(sample.flat()).w, resample("w")),
+    w: bootstrapStatistic(seeds, (sample) => continuationFrom(addSums(sample)).w, resample("w")),
     partnerMass: pooled.partnerMass,
     threshold: needed,
-    margin: bootstrapStatistic(perSeedRows, (sample) => margin(estimateContinuation(sample.flat()), rules), resample("margin")),
+    margin: bootstrapStatistic(seeds, (sample) => margin(continuationFrom(addSums(sample)), rules), resample("margin")),
     partnerships: pooled.partnerships,
     continuations: pooled.continuations,
     endings: pooled.endings,
@@ -190,7 +200,7 @@ function theoryFor(sweep, killerGain, meanPartnership, perSeedRows, options) {
  * Reciprocity survival is the `tftShare` metric: the mean TFT share over the last tailFraction of the generations.
  */
 export function sweepSummary(store, sweepRef, options = {}) {
-  const sweep = getSweep(store, sweepRef);
+  const sweep = getSweep(store, sweepRef, { full: true });
   if (!sweep) return null;
   const opts = { ...EXPERIMENT.stats, ...options };
   const tail = tailLength(sweep.generations, opts.tailFraction);
@@ -238,6 +248,7 @@ export function sweepSummary(store, sweepRef, options = {}) {
     progress: progress(store, sweep.id, options),
     baseline: 1 / sweep.strategies.length,
     tailGenerations: tail,
+    stats: { tailFraction: opts.tailFraction, confidence: opts.confidence, resamples: opts.bootstrapResamples },
     metrics: METRICS,
     cells,
   };
@@ -309,7 +320,7 @@ export function cellDetail(store, sweepRef, killerGain, meanPartnership, options
   });
 
   // How partnerships ended, from the seeds that finished.
-  const rowsByRun = partnershipRows(store, sweep.id);
+  const rowsByRun = partnershipRows(store, sweep.id, finished.map((r) => r.id));
   const perSeedRows = finished.map((r) => rowsByRun.get(r.id) ?? []);
   const all = perSeedRows.flat();
   const total = all.reduce((s, p) => s + p.n, 0);

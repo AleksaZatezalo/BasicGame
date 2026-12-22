@@ -20,19 +20,13 @@ import {
 } from "./auth.js";
 import { loadDocs, loadExamples, templateContext } from "./docs.js";
 import { GameError } from "./game.js";
+import { HttpError } from "./http-error.js";
+import { createLab } from "./lab.js";
 import { strategyKey } from "./sandbox/pool.js";
 import { Limiter } from "./ratelimit.js";
 
 const r1 = (v) => (v == null ? v : Math.round(v * 10) / 10);
 const HOUR = 3_600_000;
-
-class HttpError extends Error {
-  constructor(status, message, extra = {}) {
-    super(message);
-    this.status = status;
-    this.extra = extra;
-  }
-}
 
 const parseId = (value) => {
   const n = Number(value);
@@ -66,6 +60,8 @@ export function createApp({ store, host, validator, ws, env, config, log = () =>
     spawn: new Limiter({ max: 120, windowMs: HOUR }),
     terminate: new Limiter({ max: 120, windowMs: HOUR }),
     admin: new Limiter({ max: 600, windowMs: HOUR }),
+    lab: new Limiter({ max: 300, windowMs: 60_000 }),
+    labHeavy: new Limiter({ max: 60, windowMs: 60_000 }),
   };
   app.locals.limiters = limiters;
 
@@ -76,6 +72,8 @@ export function createApp({ store, host, validator, ws, env, config, log = () =>
   };
   const byIp = (req) => req.ip ?? "?";
   const byAccount = (req) => `a${req.account.id}`;
+
+  const lab = createLab({ dbPath: env.labDbPath ?? null, log, limits: { light: limit("lab", byIp), heavy: limit("labHeavy", byIp) } });
 
   app.use((req, res, next) => {
     res.set({
@@ -366,6 +364,10 @@ export function createApp({ store, host, validator, ws, env, config, log = () =>
     res.json({ bots: host.setBotCount(req.params.slug, req.body?.count) });
   });
 
+  // ---- the experiment's results (public, read-only) -------------------------------------------
+
+  app.use("/api/lab", lab.router);
+
   app.use("/api", (req, res) => {
     throw new HttpError(404, "Not found");
   });
@@ -409,6 +411,7 @@ export function createApp({ store, host, validator, ws, env, config, log = () =>
 
   app.locals.stop = () => {
     for (const limiter of Object.values(limiters)) limiter.stop();
+    lab.stop();
   };
   return app;
 }

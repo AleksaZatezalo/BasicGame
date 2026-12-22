@@ -16,39 +16,56 @@ export function threshold({ benefit, cost, killerGain, partnerMass }) {
 }
 
 /**
- * Estimate w and M from partnership aggregates (rows of { reason, betrayer, n, exchSum, massSum, massN }),
- * using only partnerships that no BETRAYER took part in, since w is the chance that trading goes on when no one is
- * going to eat the other.
- *
+ * What w and M depend on, added up over some partnership rows (rows of { reason, betrayer, n, exchSum, massSum, massN }).
+ * Only partnerships that no BETRAYER took part in count, since w is the chance that trading goes on when no one is going
+ * to eat the other. A bootstrap adds up the sums of whole seeds, so it never has to read the rows again.
+ */
+export function sumRows(rows) {
+  const sums = { partnerships: 0, exchanges: 0, endings: 0, mass: 0, massN: 0 };
+  for (const row of rows) {
+    if (row.betrayer) continue;
+    sums.partnerships += row.n;
+    sums.exchanges += row.exchSum;
+    if (row.reason !== "generation_end") sums.endings += row.n;
+    sums.mass += row.massSum;
+    sums.massN += row.massN;
+  }
+  return sums;
+}
+
+export function addSums(list) {
+  const total = { partnerships: 0, exchanges: 0, endings: 0, mass: 0, massN: 0 };
+  for (const s of list) {
+    total.partnerships += s.partnerships;
+    total.exchanges += s.exchanges;
+    total.endings += s.endings;
+    total.mass += s.mass;
+    total.massN += s.massN;
+  }
+  return total;
+}
+
+/**
  * Every partnership of n exchanges was followed by another exchange n - 1 times. If it ended it also failed to be
  * followed once more; if it was cut off by the end of the generation the n-th exchange's outcome is unknown, so it
  * contributes no ending. That is the maximum-likelihood estimate of a continuation probability under right censoring:
  *   w = continuations / (continuations + endings)
+ * and M is the mean mass of the two partners at each exchange.
  */
-export function estimateContinuation(rows) {
-  let partnerships = 0;
-  let exchanges = 0;
-  let endings = 0;
-  let mass = 0;
-  let massN = 0;
-  for (const row of rows) {
-    if (row.betrayer) continue;
-    partnerships += row.n;
-    exchanges += row.exchSum;
-    if (row.reason !== "generation_end") endings += row.n;
-    mass += row.massSum;
-    massN += row.massN;
-  }
-  const continuations = exchanges - partnerships;
-  const trials = continuations + endings;
+export function continuationFrom(sums) {
+  const continuations = sums.exchanges - sums.partnerships;
+  const trials = continuations + sums.endings;
   return {
     w: trials > 0 ? continuations / trials : null,
-    partnerMass: massN > 0 ? mass / massN : null,
-    partnerships,
+    partnerMass: sums.massN > 0 ? sums.mass / sums.massN : null,
+    partnerships: sums.partnerships,
     continuations,
-    endings,
+    endings: sums.endings,
   };
 }
+
+/** Estimate w and M from partnership rows. */
+export const estimateContinuation = (rows) => continuationFrom(sumRows(rows));
 
 /** w minus its threshold: positive where the theory says cooperation should survive, zero on the boundary. */
 export function margin({ w, partnerMass }, { benefit, cost, killerGain }) {

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mulberry32 } from "@arena/engine";
 import { bootstrapMean, bootstrapStatistic, mean, quantile, rngFor } from "../src/stats.js";
-import { estimateContinuation, margin, threshold } from "../src/theory.js";
+import { addSums, continuationFrom, estimateContinuation, margin, sumRows, threshold } from "../src/theory.js";
 
 const options = (key, over = {}) => ({ resamples: 1000, confidence: 0.95, rng: rngFor(key), ...over });
 
@@ -187,4 +187,23 @@ test("the margin is w less its threshold, and is undefined where either is", () 
   assert.equal(margin({ w: null, partnerMass: 100 }, rules), null);
   assert.equal(margin({ w: 0.9, partnerMass: null }, rules), null);
   assert.ok(Math.abs(margin({ w: 0.9, partnerMass: null }, { ...rules, killerGain: 0 }) - 0.4) < 1e-12);
+});
+
+test("adding up seeds' sums gives the estimate of all their rows together, which is what lets a bootstrap resample seeds cheaply", () => {
+  const seedA = [
+    { reason: "separation", betrayer: 0, n: 4, durSum: 100, exchSum: 12, massSum: 2400, massN: 12 },
+    { reason: "generation_end", betrayer: 0, n: 2, durSum: 90, exchSum: 9, massSum: 1800, massN: 9 },
+    { reason: "betrayal", betrayer: 1, n: 3, durSum: 30, exchSum: 6, massSum: 5400, massN: 6 },
+  ];
+  const seedB = [
+    { reason: "inactivity", betrayer: 0, n: 5, durSum: 200, exchSum: 11, massSum: 3300, massN: 11 },
+    { reason: "killed", betrayer: 1, n: 1, durSum: 5, exchSum: 1, massSum: 900, massN: 1 },
+  ];
+  assert.deepEqual(sumRows(seedA), { partnerships: 6, exchanges: 21, endings: 4, mass: 4200, massN: 21 }, "partnerships with a BETRAYER are left out, and so are cut-off endings");
+  assert.deepEqual(sumRows([]), { partnerships: 0, exchanges: 0, endings: 0, mass: 0, massN: 0 });
+  assert.deepEqual(addSums([sumRows(seedA), sumRows(seedB)]), sumRows([...seedA, ...seedB]));
+  assert.deepEqual(addSums([]), sumRows([]));
+  assert.deepEqual(continuationFrom(addSums([sumRows(seedA), sumRows(seedB)])), estimateContinuation([...seedA, ...seedB]));
+  assert.equal(estimateContinuation([...seedA, ...seedB]).w, (32 - 11) / (32 - 11 + 9));
+  assert.equal(estimateContinuation(seedB).partnerMass, 300);
 });

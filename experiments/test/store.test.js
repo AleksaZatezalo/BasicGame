@@ -195,3 +195,104 @@ test("deleting a sweep removes its runs and everything stored for them", () => {
   store.db.prepare("DELETE FROM sweeps WHERE id = ?").run(sweepId);
   for (const table of ["runs", "generations", "strategy_stats", "partnership_stats"]) assert.equal(store.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n, 0, table);
 });
+
+// ---- schema version 2 ---------------------------------------------------------------------------------
+
+// The schema of version 1, as the first release of the lab created it.
+const V1 = `
+CREATE TABLE sweeps (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, preset TEXT, config TEXT NOT NULL, config_hash TEXT NOT NULL, git_commit TEXT NOT NULL, git_dirty INTEGER, created_at TEXT NOT NULL);
+CREATE TABLE runs (id INTEGER PRIMARY KEY, sweep_id INTEGER NOT NULL REFERENCES sweeps(id) ON DELETE CASCADE, killer_gain REAL NOT NULL, mean_partnership REAL NOT NULL, seed INTEGER NOT NULL,
+  generations INTEGER NOT NULL, completed INTEGER NOT NULL DEFAULT 0, labels TEXT NOT NULL, config TEXT NOT NULL, config_hash TEXT NOT NULL, git_commit TEXT NOT NULL, started_at TEXT, finished_at TEXT,
+  UNIQUE (sweep_id, killer_gain, mean_partnership, seed));
+CREATE INDEX runs_by_sweep ON runs (sweep_id, seed);
+CREATE TABLE generations (run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, generation INTEGER NOT NULL, separations INTEGER NOT NULL, ms REAL, stored_at TEXT NOT NULL, PRIMARY KEY (run_id, generation)) WITHOUT ROWID;
+CREATE TABLE strategy_stats (run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, generation INTEGER NOT NULL, strategy INTEGER NOT NULL, count INTEGER NOT NULL, fitness REAL, deaths INTEGER NOT NULL,
+  kills INTEGER NOT NULL, betrayals INTEGER NOT NULL, gifts_given INTEGER NOT NULL, gifts_repaid INTEGER NOT NULL, ejects INTEGER NOT NULL, food_income REAL NOT NULL, gift_income REAL NOT NULL, kill_income REAL NOT NULL,
+  PRIMARY KEY (run_id, generation, strategy)) WITHOUT ROWID;
+CREATE TABLE partnership_stats (run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, generation INTEGER NOT NULL, reason TEXT NOT NULL, betrayer INTEGER NOT NULL, n INTEGER NOT NULL,
+  duration REAL NOT NULL, exchanges INTEGER NOT NULL, mass REAL NOT NULL, mass_n INTEGER NOT NULL, PRIMARY KEY (run_id, generation, reason, betrayer)) WITHOUT ROWID;
+PRAGMA user_version = 1;
+`;
+
+function oldFile() {
+  const { file } = tempFile();
+  const raw = new DatabaseSync(file);
+  raw.exec(V1);
+  raw.exec("INSERT INTO sweeps VALUES (1, 'old', NULL, '{}', 'h', 'c', 0, '2026-01-01T00:00:00.000Z')");
+  raw.exec("INSERT INTO runs (id, sweep_id, killer_gain, mean_partnership, seed, generations, completed, labels, config, config_hash, git_commit) VALUES (1, 1, 0, 15, 1, 3, 2, '[0]', '{}', 'h', 'c'), (2, 1, 0, 15, 2, 3, 0, '[0]', '{}', 'h', 'c')");
+  raw.exec("INSERT INTO generations VALUES (1, 0, 1, 5, '2026-01-01T00:00:01.000Z'), (1, 1, 1, 5, '2026-01-01T00:00:02.000Z')");
+  raw.exec(`INSERT INTO partnership_stats VALUES
+    (1, 0, 'separation', 0, 2, 30.5, 6, 1200, 6), (1, 1, 'separation', 0, 3, 40.25, 9, 1800, 9),
+    (1, 0, 'betrayal', 1, 1, 10, 2, 1500, 2), (1, 1, 'generation_end', 0, 1, 100, 5, 1000, 5)`);
+  raw.close();
+  return file;
+}
+
+test("a file from version 1 is brought up to date when a writer opens it, keeping everything in it", () => {
+  const file = oldFile();
+  const store = new LabStore(file);
+  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, SCHEMA_VERSION);
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM partnership_stats").get().n, 4, "what was stored is still stored");
+  const totals = store.db.prepare("SELECT reason, betrayer, n, duration, exchanges, mass, mass_n FROM run_partnerships WHERE run_id = 1 ORDER BY reason").all().map((r) => ({ ...r }));
+  assert.deepEqual(totals, [
+    { reason: "betrayal", betrayer: 1, n: 1, duration: 10, exchanges: 2, mass: 1500, mass_n: 2 },
+    { reason: "generation_end", betrayer: 0, n: 1, duration: 100, exchanges: 5, mass: 1000, mass_n: 5 },
+    { reason: "separation", betrayer: 0, n: 5, duration: 70.75, exchanges: 15, mass: 3000, mass_n: 15 },
+  ]);
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM run_partnerships WHERE run_id = 2").get().n, 0);
+  assert.deepEqual(store.db.prepare("SELECT id, updated_at FROM runs ORDER BY id").all().map((r) => [r.id, r.updated_at]), [[1, "2026-01-01T00:00:02.000Z"], [2, null]], "and a run knows when it last stored");
+  // and it is a working store: the run can go on from where it was
+  store.recordGeneration(1, 2, generation({ partnerships: [{ reason: "separation", betrayer: 0, n: 1, durSum: 9.25, exchSum: 3, massSum: 600, massN: 3 }] }), [0]);
+  assert.deepEqual({ ...store.db.prepare("SELECT n, duration FROM run_partnerships WHERE run_id = 1 AND reason = 'separation'").get() }, { n: 6, duration: 80 });
+  store.close();
+  new LabStore(file).close(); // and opening it again changes nothing
+});
+
+test("a migration that fails leaves the file as it was", () => {
+  const file = oldFile();
+  const raw = new DatabaseSync(file);
+  raw.exec("CREATE TABLE run_partnerships (run_id INTEGER, reason TEXT)"); // in the way: the new table cannot be filled
+  raw.close();
+  assert.throws(() => new LabStore(file));
+  const after = new DatabaseSync(file);
+  assert.equal(after.prepare("PRAGMA user_version").get().user_version, 1);
+  assert.equal(after.prepare("SELECT COUNT(*) AS n FROM pragma_table_info('runs') WHERE name = 'updated_at'").get().n, 0, "not half-migrated");
+  after.close();
+});
+
+test("a reader that cannot upgrade a file says it is old, rather than failing on a missing table", () => {
+  const file = oldFile();
+  assert.throws(() => new LabStore(file, { readonly: true }), /older version of the lab \(schema 1, this is 2\)/);
+  new LabStore(file).close();
+  const reader = new LabStore(file, { readonly: true });
+  assert.equal(reader.db.prepare("SELECT COUNT(*) AS n FROM run_partnerships").get().n, 3);
+  reader.close();
+});
+
+test("a run's partnership totals are the sums of its generations', kept as each one is stored", () => {
+  const store = new LabStore(":memory:");
+  const { run } = sweepWithRun(store, { generations: 3 });
+  const rows = (g) => [
+    { reason: "separation", betrayer: 0, n: 2 + g, durSum: 10.5 * (g + 1), exchSum: 5, massSum: 1000 + g, massN: 5 },
+    { reason: "betrayal", betrayer: 1, n: 1, durSum: 4, exchSum: 2, massSum: 900, massN: 2 },
+    ...(g === 1 ? [{ reason: "killed", betrayer: 0, n: 1, durSum: 3, exchSum: 1, massSum: 100, massN: 1 }] : []),
+  ];
+  for (let g = 0; g < 3; g++) {
+    store.recordGeneration(run.id, g, generation({ partnerships: rows(g) }), [0]);
+    const totals = store.db.prepare("SELECT reason, betrayer, n, duration, exchanges, mass, mass_n FROM run_partnerships WHERE run_id = ? ORDER BY reason, betrayer").all(run.id);
+    const sums = store.db.prepare("SELECT reason, betrayer, SUM(n) AS n, SUM(duration) AS duration, SUM(exchanges) AS exchanges, SUM(mass) AS mass, SUM(mass_n) AS mass_n FROM partnership_stats WHERE run_id = ? GROUP BY reason, betrayer ORDER BY reason, betrayer").all(run.id);
+    assert.deepEqual(totals.map((r) => ({ ...r })), sums.map((r) => ({ ...r })), `after generation ${g}`);
+  }
+  assert.deepEqual({ ...store.db.prepare("SELECT n, duration FROM run_partnerships WHERE reason = 'separation'").get() }, { n: 9, duration: 63 });
+  assert.ok(/^\d{4}-\d\d-\d\dT/.test(store.db.prepare("SELECT updated_at FROM runs").get().updated_at));
+});
+
+test("a generation that fails to store leaves the totals as they were", () => {
+  const store = new LabStore(":memory:");
+  const { run } = sweepWithRun(store);
+  store.recordGeneration(run.id, 0, generation({ partnerships: [{ reason: "separation", betrayer: 0, n: 2, durSum: 5, exchSum: 4, massSum: 400, massN: 4 }] }), [0]);
+  const broken = generation({ partnerships: [{ reason: "separation", betrayer: 0, n: 3, durSum: 6, exchSum: 5, massSum: 500, massN: 5 }, { reason: "killed", betrayer: 0, n: null, durSum: 1, exchSum: 1, massSum: 1, massN: 1 }] });
+  assert.throws(() => store.recordGeneration(run.id, 1, broken, [0]), /NOT NULL/);
+  assert.equal(store.db.prepare("SELECT n FROM run_partnerships WHERE reason = 'separation'").get().n, 2);
+  assert.equal(store.db.prepare("SELECT completed FROM runs").get().completed, 1);
+});

@@ -16,7 +16,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /** Where the results are kept unless told otherwise: $LAB_DB_PATH, or data/lab.db at the root of the repository. */
 export function defaultDbPath() {
@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS runs (
   git_commit TEXT NOT NULL,
   started_at TEXT,
   finished_at TEXT,
+  updated_at TEXT,
   UNIQUE (sweep_id, killer_gain, mean_partnership, seed)
 );
 CREATE INDEX IF NOT EXISTS runs_by_sweep ON runs (sweep_id, seed);
@@ -59,6 +60,7 @@ CREATE TABLE IF NOT EXISTS generations (
   stored_at TEXT NOT NULL,
   PRIMARY KEY (run_id, generation)
 ) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS generations_by_time ON generations (stored_at);
 CREATE TABLE IF NOT EXISTS strategy_stats (
   run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
   generation INTEGER NOT NULL,
@@ -88,7 +90,32 @@ CREATE TABLE IF NOT EXISTS partnership_stats (
   mass_n INTEGER NOT NULL,
   PRIMARY KEY (run_id, generation, reason, betrayer)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS run_partnerships (
+  run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  reason TEXT NOT NULL,
+  betrayer INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  duration REAL NOT NULL,
+  exchanges INTEGER NOT NULL,
+  mass REAL NOT NULL,
+  mass_n INTEGER NOT NULL,
+  PRIMARY KEY (run_id, reason, betrayer)
+) WITHOUT ROWID;
 `;
+
+// What it takes to bring a file made by an older version up to date: the statements that run when a file is at
+// that version. (SCHEMA has already added any new tables and indexes by then.)
+//   1 -> 2: partnership totals per run, kept as generations are stored (the dashboard reads these instead of
+//           adding up every generation's rows), and when each run last stored a generation.
+const MIGRATIONS = {
+  1: `
+    ALTER TABLE runs ADD COLUMN updated_at TEXT;
+    UPDATE runs SET updated_at = (SELECT MAX(stored_at) FROM generations WHERE run_id = runs.id);
+    INSERT INTO run_partnerships (run_id, reason, betrayer, n, duration, exchanges, mass, mass_n)
+      SELECT run_id, reason, betrayer, SUM(n), SUM(duration), SUM(exchanges), SUM(mass), SUM(mass_n)
+      FROM partnership_stats GROUP BY run_id, reason, betrayer;
+  `,
+};
 
 const num = (v) => (typeof v === "bigint" ? Number(v) : v);
 
@@ -134,16 +161,29 @@ export class LabStore {
     if (!readonly && file !== ":memory:") fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
     this.db = new DatabaseSync(file, readonly ? { readOnly: true } : {});
     this.db.exec("PRAGMA busy_timeout = 5000");
-    if (!readonly) {
-      this.db.exec("PRAGMA journal_mode = WAL");
-      this.db.exec("PRAGMA synchronous = NORMAL");
-      this.db.exec("PRAGMA foreign_keys = ON");
-      const version = num(this.db.prepare("PRAGMA user_version").get().user_version);
-      if (version > SCHEMA_VERSION) throw new Error(`${file} was made by a newer version of the lab (schema ${version}, this is ${SCHEMA_VERSION})`);
-      this.db.exec(SCHEMA);
-      this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-    }
     this.q = new Map();
+    const version = num(this.db.prepare("PRAGMA user_version").get().user_version);
+    if (version > SCHEMA_VERSION) {
+      this.db.close();
+      throw new Error(`${file} was made by a newer version of the lab (schema ${version}, this is ${SCHEMA_VERSION})`);
+    }
+    if (readonly) {
+      // A read-only connection cannot bring an old file up to date; say so rather than fail on a missing table.
+      if (version !== SCHEMA_VERSION && this.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'runs'").get()) {
+        this.db.close();
+        throw new Error(`${file} was made by an older version of the lab (schema ${version}, this is ${SCHEMA_VERSION}); run \`npm run lab -- sweep\` on it once (a sweep that is already finished does nothing) to bring it up to date`);
+      }
+      return;
+    }
+    this.db.exec("PRAGMA journal_mode = WAL");
+    this.db.exec("PRAGMA synchronous = NORMAL");
+    this.db.exec("PRAGMA foreign_keys = ON");
+    this.transaction(() => {
+      const existing = this.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'runs'").get() !== undefined;
+      this.db.exec(SCHEMA);
+      if (existing) for (let v = version; v < SCHEMA_VERSION; v++) this.db.exec(MIGRATIONS[v]);
+      this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    });
   }
 
   prepare(sql) {
@@ -250,9 +290,18 @@ export class LabStore {
       const part = this.prepare(
         "INSERT INTO partnership_stats (run_id, generation, reason, betrayer, n, duration, exchanges, mass, mass_n) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       );
-      for (const p of partnerships) part.run(runId, generation, p.reason, p.betrayer, p.n, p.durSum, p.exchSum, p.massSum, p.massN);
+      const total = this.prepare(
+        `INSERT INTO run_partnerships (run_id, reason, betrayer, n, duration, exchanges, mass, mass_n) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (run_id, reason, betrayer) DO UPDATE SET n = n + excluded.n, duration = duration + excluded.duration,
+           exchanges = exchanges + excluded.exchanges, mass = mass + excluded.mass, mass_n = mass_n + excluded.mass_n`,
+      );
+      for (const p of partnerships) {
+        part.run(runId, generation, p.reason, p.betrayer, p.n, p.durSum, p.exchSum, p.massSum, p.massN);
+        total.run(runId, p.reason, p.betrayer, p.n, p.durSum, p.exchSum, p.massSum, p.massN);
+      }
+      const now = new Date().toISOString();
       const done = generation + 1 >= num(run.generations);
-      this.prepare("UPDATE runs SET completed = ?, labels = ?, finished_at = ? WHERE id = ?").run(generation + 1, JSON.stringify(nextLabels), done ? new Date().toISOString() : null, runId);
+      this.prepare("UPDATE runs SET completed = ?, labels = ?, finished_at = ?, updated_at = ? WHERE id = ?").run(generation + 1, JSON.stringify(nextLabels), done ? now : null, now, runId);
     });
   }
 }

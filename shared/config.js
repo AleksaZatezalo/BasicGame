@@ -154,7 +154,8 @@ export const EXPERIMENT = deepFreeze({
 
   // How the dashboard follows a sweep that is still running.
   live: {
-    pollSeconds: 5, // how often the page asks for fresh results while a sweep is active
+    pollSeconds: 5, // how often the page asks how far a sweep has got while it is active
+    detailRefreshSeconds: 30, // and the least time between two refreshes of the cells it is showing
     rateWindowSeconds: 600, // the throughput, and so the time remaining, is taken over this long
     activeSeconds: 120, // a sweep that has stored nothing for this long is not running
   },

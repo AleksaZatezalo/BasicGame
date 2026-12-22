@@ -52,6 +52,7 @@ export async function startTestServer({ env = {}, config = {}, logs = [] } = {})
     port: 0,
     host: "127.0.0.1",
     dbPath: path.join(dir, "arena.db"),
+    labDbPath: path.join(dir, "lab.db"),
     houseBots: 0,
     sandboxProcs: 1,
     trustProxy: 0,
