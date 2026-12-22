@@ -107,6 +107,9 @@ export const faulting = [
   fault("returning nan", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"move": float("nan")}\n', "finite angle"),
   fault("returning a bool", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"move": True}\n', "finite angle"),
   fault("returning a string angle", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"move": "1.0"}\n', "finite angle"),
+  fault("spare that is not a list", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"spare": "abc"}\n', "spare must be a list of owner ids, not str"),
+  fault("spare with ids that are not strings", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"spare": ["a1", 7]}\n', "spare must hold owner ids \\(strings\\), not 7"),
+  fault("spare with more ids than a view can show", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"spare": [str(i) for i in range(101)]}\n', "spare may list at most 100 ids, not 101"),
   fault("mem over 8 KB", strat('mem["big"] = "x" * 9000'), "mem is larger than 8192 bytes"),
   fault("mem that isn't JSON", strat('mem["s"] = {1, 2}'), "mem must hold only JSON values"),
   fault("mem with nan", strat('mem["n"] = float("nan")'), "mem must hold only JSON values"),
@@ -174,6 +177,15 @@ export const working = [
   ),
   ok("returning None keeps the last move", 'NAME = "t"\ndef tick(view, mem, rng):\n    return None\n', { action: null }),
   ok("returns only the actions it names", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"split": 1, "eject": 2.5}\n', { action: { split: 1, eject: 2.5 } }),
+  ok(
+    "spare takes a list of owner ids",
+    'NAME = "t"\ndef tick(view, mem, rng):\n    return {"spare": ["b", "a"], "move": 1}\n',
+    { action: { spare: ["b", "a"], move: 1 } },
+  ),
+  ok("spare from a tuple", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"spare": ("x", "y")}\n', { action: { spare: ["x", "y"] } }),
+  ok("spare from a set is sorted, so it never depends on hashing", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"spare": {"q", "b", "m"}}\n', { action: { spare: ["b", "m", "q"] } }),
+  ok("an empty or None spare", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"spare": [], "eject": 1}\n', { action: { spare: [], eject: 1 } }),
+  ok("a None spare is the same as none", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"spare": None, "eject": 1}\n', { action: { eject: 1 } }),
   ok("a None move is the same as no move", 'NAME = "t"\ndef tick(view, mem, rng):\n    return {"move": None, "eject": 0}\n', { action: { eject: 0 } }),
 ];
 

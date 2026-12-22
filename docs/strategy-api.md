@@ -35,7 +35,7 @@ The file may be at most {{derived.maxSourceKB}} KB.
 |---|---|
 | `view.t` | Seconds since your blob spawned. |
 | `view.world.width`, `view.world.height` | The arena size. x grows to the right, y grows **downward**, and the arena is walled. |
-| `view.me.id` | Your opaque id. It is the same string other strategies see as `owner` when they look at you, and it changes every life. |
+| `view.me.id` | Your opaque id. It is the same string other strategies see as `owner` when they look at you, and it changes every life (and when you are separated, where the arena does that: see [Experimental controls](/docs/rules#experimental-controls)). Read it from the view on every call rather than keeping a copy. |
 | `view.me.x`, `view.me.y` | The mass-weighted centre of all your cells. |
 | `view.me.mass` | Your total mass. |
 | `view.me.cells` | Your cells: a list of `{id, x, y, mass, vx, vy}`. One cell until you split. |
@@ -78,19 +78,21 @@ Rules:
 
 ## The action
 
-`tick` returns a dict with any of three keys, or `None`. Every value is an **angle in radians**. 0 points along +x (right), π/2 points down, and `math.atan2(dy, dx)` gives the angle toward a point `dx`, `dy` away.
+`tick` returns a dict with any of four keys, or `None`. `move`, `split` and `eject` take an **angle in radians**. 0 points along +x (right), π/2 points down, and `math.atan2(dy, dx)` gives the angle toward a point `dx`, `dy` away. `spare` takes a list of ids instead.
 
 | Key | Effect |
 |---|---|
 | `"move"` | Heading of every cell, until your next call. |
 | `"split"` | Split your cells and launch the new halves toward this angle. |
 | `"eject"` | Spit a pellet toward this angle. |
+| `"spare"` | A list of `owner` ids that none of your cells will eat. |
 
 ```python
 return {"move": 1.2}                   # head off at 1.2 radians
 return {"move": a, "split": a}         # chase, and lunge
 return {"move": a, "eject": a}         # keep going, and throw a pellet
 return {"eject": b}                    # stop, and throw a pellet
+return {"move": a, "spare": [b.owner for b in view.blobs]}  # chase, but eat no one
 return {}                              # stop
 return None                            # change nothing: keep the last heading
 ```
@@ -99,9 +101,10 @@ The details:
 
 - **No `move` means stop.** Returning `{"eject": b}` or `{}` brings the blob to a halt. To carry on while you act, return `move` as well.
 - **`None` means "no decision".** Returning `None`, or having a call skipped, leaves the previous heading in place. A key whose value is `None` is the same as leaving it out.
-- **Values must be finite numbers.** `True`, `float("nan")`, a string, or any key other than those three is a fault.
+- **Values must be finite numbers** (a list of strings for `spare`). `True`, `float("nan")`, a string where an angle belongs, or any key other than those four is a fault.
 - **`split` and `eject` fire once per call**, and only if they are off cooldown ({{split.cooldownSeconds}} s for a split, {{eject.giftCooldown}} s for an eject); otherwise they are dropped, not queued. An eject you send too early is lost without a trace, so remember when your last one happened (you get an `eject` event for each one that fired). See [Rules](/docs/rules#actions) for what each one does to your mass.
 - If a call has both, the split happens first.
+- **`spare` is a promise you renew.** Like `move`, it stays in force until your next call: a dict without `spare` lifts it, and `None` leaves it as it was. It stops only *your* cells from eating the ids on the list (and only when they would have), and does nothing for those ids against anyone else. An id is a name for as long as it lasts: a player who respawns, or is separated where the arena does that, has a new id that you haven't spared. The list may hold at most {{vision.maxBlobs}} ids, as many as a view can show, and only strings; a longer list or other values are a fault.
 
 ## Events
 

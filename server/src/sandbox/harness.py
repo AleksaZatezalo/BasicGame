@@ -34,6 +34,7 @@ LIMITS = {
     "max_print_lines": 10,  # per call; the server keeps the last 50 overall
     "max_print_chars": 200,
     "max_name": 32,
+    "max_spare": 100,  # ids in a `spare` list: what one view can show
 }
 
 ALLOWED_IMPORTS = ("math", "statistics", "collections", "itertools", "functools", "heapq", "bisect")
@@ -456,6 +457,19 @@ def _type_name(value):
     return type(value).__name__
 
 
+def _normalize_spare(value):
+    if isinstance(value, (set, frozenset)):
+        value = sorted(value, key=str)  # a set has no order, and the result must not depend on hashing
+    elif not isinstance(value, (list, tuple)):
+        raise ValueError(f"spare must be a list of owner ids, not {_type_name(value)}")
+    if len(value) > LIMITS["max_spare"]:
+        raise ValueError(f"spare may list at most {LIMITS['max_spare']} ids, not {len(value)}")
+    for item in value:
+        if not isinstance(item, str):
+            raise ValueError(f"spare must hold owner ids (strings), not {item!r}")
+    return list(value)
+
+
 def _normalize_action(result):
     if result is None:
         return None
@@ -463,9 +477,12 @@ def _normalize_action(result):
         raise TypeError(f"tick must return a dict or None, not {_type_name(result)}")
     out = {}
     for key, value in result.items():
-        if key not in ("move", "split", "eject"):
-            raise ValueError(f"unknown action key {key!r}: use move, split or eject")
+        if key not in ("move", "split", "eject", "spare"):
+            raise ValueError(f"unknown action key {key!r}: use move, split, eject or spare")
         if value is None:
+            continue
+        if key == "spare":
+            out[key] = _normalize_spare(value)
             continue
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not _math.isfinite(value):
             raise ValueError(f"{key} must be a finite angle in radians, not {value!r}")

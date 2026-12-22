@@ -82,6 +82,8 @@ Two features of the arena stand between the textbook and the game.
 - **The shadow of the future is short.** Reputation lives in an `owner` id, and the id changes when a blob respawns. Defect, die and come back, and you are a stranger again with a clean record. A strategy that trusts strangers can be farmed by a stream of respawns, and one that never trusts anyone never finds a partner.
 - **Encounters are sparse.** The arena is {{world.width}} × {{world.height}} and your vision is a few hundred units. You may meet someone twice, or once. Cooperation needs a reason to find each other again, not only to be nice when you do.
 
+Two settings can turn these up and down on purpose (see [Experimental controls](/docs/rules#experimental-controls)): `killerGain` sets how much of a victim's mass its killer receives, which is what betraying a partner pays, and `meanPartnershipSeconds` makes players change their id and place at random times, which ends partnerships whatever the partners do.
+
 Experiment, don't assume. Run a few Tit For Tats beside Bayes Traders and Free Riders and read the post-mortems to see who actually gave what. In the house mix the answer is often "less than you think".
 
 ## Beliefs and Bayes

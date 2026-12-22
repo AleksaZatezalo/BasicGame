@@ -18,6 +18,22 @@ export class World {
     this.tick = 0;
     this.dt = 1 / config.tickRate;
 
+    // The two experimental controls. A config without them (or one that went through JSON, where
+    // Infinity becomes null) means the plain game.
+    this.killerGain = config.killerGain ?? 1;
+    this.meanPartnership = config.meanPartnershipSeconds ?? Infinity;
+    if (!(this.killerGain >= 0 && this.killerGain <= 1)) {
+      throw new RangeError(`killerGain must be between 0 and 1, not ${this.killerGain}`);
+    }
+    if (!(this.meanPartnership > 0)) {
+      throw new RangeError(`meanPartnershipSeconds must be positive (Infinity for never), not ${this.meanPartnership}`);
+    }
+    this.separation = Number.isFinite(this.meanPartnership);
+    // Separation draws from its own stream, so turning it on never changes where food grows, and
+    // leaving it off consumes nothing: the default game is identical to one without the control.
+    this.sepRng = mulberry32(hash32(this.seed, 0x5e9a2a7e));
+    this.usedPub = new Set(); // public ids handed out so far (kept only when separation can reissue them)
+
     this.players = new Map(); // live players, by id
     this.cells = new Map(); // live cells, by id
     this.nextPlayerId = 1;
@@ -62,8 +78,30 @@ export class World {
     return this.players.size;
   }
 
+  // The id other players see. It is opaque, and fixed for a life unless the player is separated.
   publicId(playerId) {
-    return hash32(this.seed ^ 0x9e3779b9, playerId).toString(36).padStart(7, "0");
+    const p = this.players.get(playerId);
+    return p ? p.pub : this._pubFor(playerId, 0);
+  }
+
+  // Alias 0 is the id a player is born with. A separation moves it to the next alias.
+  _pubFor(playerId, alias) {
+    const base = hash32(this.seed ^ 0x9e3779b9, playerId);
+    return (alias === 0 ? base : hash32(base, alias)).toString(36).padStart(7, "0");
+  }
+
+  // Give the player its next id (alias -1 means it has none yet). Born ids are collision-free
+  // across players by construction. Later aliases can collide with another player's, so when
+  // separation is on every id handed out is remembered and none is ever used twice.
+  _assignPub(player) {
+    let alias = player.alias + 1;
+    let pub = this._pubFor(player.id, alias);
+    if (this.separation) {
+      while (this.usedPub.has(pub)) pub = this._pubFor(player.id, ++alias);
+      this.usedPub.add(pub);
+    }
+    player.alias = alias;
+    player.pub = pub;
   }
 
   callSeed(playerId, n) {
@@ -97,13 +135,14 @@ export class World {
     return py * n + px;
   }
 
-  _addPellet(x, y, mass, owner = 0, vx = 0, vy = 0, flight = 0) {
+  _addPellet(x, y, mass, owner = 0, vx = 0, vy = 0, flight = 0, ownerPub = null) {
     const p = {
       id: this.nextPelletId++,
       x,
       y,
       mass,
       owner, // 0 = ordinary food, otherwise the player id that ejected it
+      ownerPub, // the public id the giver had when it threw the pellet: whoever absorbs it sees that one
       vx,
       vy,
       t: flight,
@@ -198,16 +237,19 @@ export class World {
     this.gridDirty = true;
   }
 
-  _spawnPoint() {
-    const { margin } = this.cfg.spawn;
+  // A free place: the best of a few random candidates, the one farthest from every cell's edge.
+  // A separating player's own cells don't count, since they are about to leave.
+  _spawnPoint(rng = this.rng, leaving = null) {
+    const { margin, candidates } = this.cfg.spawn;
     const { width, height } = this.cfg.world;
     let best = { x: width / 2, y: height / 2 };
     let bestScore = -Infinity;
-    for (let i = 0; i < 12; i++) {
-      const x = margin + this.rng() * (width - 2 * margin);
-      const y = margin + this.rng() * (height - 2 * margin);
+    for (let i = 0; i < candidates; i++) {
+      const x = margin + rng() * (width - 2 * margin);
+      const y = margin + rng() * (height - 2 * margin);
       let score = Infinity;
       for (const c of this.cells.values()) {
+        if (c.player === leaving) continue;
         const d = Math.hypot(c.x - x, c.y - y) - this.radius(c.mass);
         if (d < score) score = d;
       }
@@ -224,6 +266,9 @@ export class World {
     const id = this.nextPlayerId++;
     const player = {
       id,
+      pub: "", // the id other players see: set just below, and changed by a separation
+      alias: -1,
+      separateAt: Infinity, // tick of the next separation
       name,
       owner,
       bot,
@@ -232,6 +277,7 @@ export class World {
       move: null,
       moveCos: 0,
       moveSin: 0,
+      spare: null, // public ids this player won't eat (a Set), or null for none
       pendingSplit: null,
       pendingEject: null,
       spawnTick: this.tick,
@@ -249,6 +295,8 @@ export class World {
     const spot = x !== undefined && y !== undefined ? { x, y } : this._spawnPoint();
     this._addCell(player, spot.x, spot.y, mass ?? cfg.spawn.mass);
     player.peakMass = player.lastMass = this.mass(player);
+    this._assignPub(player);
+    if (this.separation) player.separateAt = this.tick + this._wait();
     this.players.set(id, player);
     this.lifecycle.push({ type: "spawned", playerId: id, tick: this.tick });
     return player;
@@ -297,8 +345,9 @@ export class World {
   // ---- actions -------------------------------------------------------------------------------
 
   /**
-   * action: { move?: angle, split?: angle, eject?: angle }. A missing `move` means stop.
-   * Pass null/undefined to leave the player's last move untouched.
+   * action: { move?: angle, split?: angle, eject?: angle, spare?: [public id, ...] }.
+   * `move` and `spare` stay in force until the next action: a missing `move` means stop, and a
+   * missing `spare` means no one is spared. Pass null/undefined to leave both untouched.
    */
   applyAction(playerId, action) {
     const p = this.players.get(playerId);
@@ -312,10 +361,31 @@ export class World {
     }
     p.pendingSplit = Number.isFinite(action.split) ? action.split : null;
     p.pendingEject = Number.isFinite(action.eject) ? action.eject : null;
+    p.spare = this._spareSet(action.spare);
   }
 
+  // The ids a player has promised not to eat. Anything but a list of strings is ignored, and a
+  // list longer than a view can hold is cut, so a host can't make this cost more than a view does.
+  _spareSet(list) {
+    if (!Array.isArray(list) || list.length === 0) return null;
+    const n = Math.min(list.length, this.cfg.vision.maxBlobs);
+    const set = new Set();
+    for (let i = 0; i < n; i++) if (typeof list[i] === "string") set.add(list[i]);
+    return set.size > 0 ? set : null;
+  }
+
+  // `tick` is the step the event happened in (the tick the world was at when the step began). It is
+  // for tools that watch the world: views don't carry it.
   _emit(ev) {
+    ev.tick = this.tick;
     this.tickEvents.push(ev);
+    if (this.onEvent) this.onEvent(ev);
+  }
+
+  // For tools that watch the world. Strategies are never told: they notice a separation only
+  // because the ids around them change.
+  _emitInternal(ev) {
+    ev.tick = this.tick;
     if (this.onEvent) this.onEvent(ev);
   }
 
@@ -357,7 +427,7 @@ export class World {
     }
     if (did) {
       p.splitReady = this.tick + this.ticks(cfg.cooldownSeconds);
-      this._emit({ type: "split", owner: p.id, x: origin.x, y: origin.y, angle });
+      this._emit({ type: "split", owner: p.id, ownerPub: p.pub, x: origin.x, y: origin.y, angle });
     }
   }
 
@@ -380,12 +450,13 @@ export class World {
         cos * cfg.speed,
         sin * cfg.speed,
         cfg.travelSeconds,
+        p.pub,
       );
       did = true;
     }
     if (did) {
       p.ejectReady = this.tick + this.ticks(Math.max(cfg.cooldownSeconds, cfg.giftCooldown));
-      this._emit({ type: "eject", owner: p.id, x: origin.x, y: origin.y, angle });
+      this._emit({ type: "eject", owner: p.id, ownerPub: p.pub, x: origin.x, y: origin.y, angle });
     }
   }
 
@@ -590,7 +661,7 @@ export class World {
         } else {
           const gain = this.cfg.eject.giftBenefit; // a gift received: worth more to the receiver than it cost the giver
           a.mass += gain;
-          this._emit({ type: "absorbed", owner: p.owner, by: pa.id, x: p.x, y: p.y, mass: gain });
+          this._emit({ type: "absorbed", owner: p.owner, ownerPub: p.ownerPub, by: pa.id, byPub: pa.pub, x: p.x, y: p.y, mass: gain });
         }
         this._removePellet(p);
       }
@@ -601,6 +672,7 @@ export class World {
         if (this.tick < b.player.protectedUntil) return;
         if (a.mass < b.mass * ratio) return;
         if (Math.hypot(b.x - a.x, b.y - a.y) >= this.radius(a.mass)) return;
+        if (pa.spare !== null && pa.spare.has(b.player.pub)) return; // a promise not to eat this id
         this._eatCell(a, b);
       });
     }
@@ -614,14 +686,66 @@ export class World {
     }
   }
 
+  // The prey is always removed. The killer receives killerGain of its mass and the rest disappears.
+  // `victimMass`, `gain` and `kill` are for tools that watch the world: views don't carry them.
   _eatCell(a, b) {
     const victim = b.player;
-    a.mass += b.mass;
-    this._emit({ type: "eaten", owner: victim.id, by: a.player.id, x: b.x, y: b.y });
+    const killer = a.player;
+    const gain = b.mass * this.killerGain;
+    const last = victim.cells.length === 1;
+    a.mass += gain;
+    this._emit({
+      type: "eaten",
+      owner: victim.id,
+      ownerPub: victim.pub,
+      by: killer.id,
+      byPub: killer.pub,
+      x: b.x,
+      y: b.y,
+      victimMass: b.mass,
+      gain,
+      kill: last,
+    });
     this._removeCell(b);
-    if (victim.cells.length === 0) {
-      a.player.kills++;
-      this._kill(victim, "eaten", a.player.id);
+    if (last) {
+      killer.kills++;
+      this._kill(victim, "eaten", killer.id);
+    }
+  }
+
+  // ---- separation ----------------------------------------------------------------------------
+
+  // Ticks until a player's next separation. The wait is exponential with mean
+  // meanPartnershipSeconds, drawn in continuous time and taken at the first tick at or after it
+  // (the rounding adds half a tick, 0.025 s, on average).
+  _wait() {
+    const seconds = -this.meanPartnership * Math.log(1 - this.sepRng());
+    return Math.max(1, Math.ceil(seconds * this.cfg.tickRate));
+  }
+
+  // Everyone whose time has come is moved to a free random place and given a new public id.
+  // Mass, cells, pellets in flight and the engine's own record of who threw what are untouched, so
+  // a separation can't be used to launder a gift into a different player's gain. Other players
+  // cannot tell which of the ids around them used to be this one.
+  _separations() {
+    const now = this.tick + 1; // the tick this step is about to produce
+    for (const p of this.players.values()) {
+      if (now < p.separateAt) continue;
+      const from = this.centroid(p);
+      const to = this._spawnPoint(this.sepRng, p);
+      const { width: W, height: H } = this.cfg.world;
+      for (const cell of p.cells) {
+        const r = this.radius(cell.mass);
+        cell.x = clamp(cell.x - from.x + to.x, r, W - r); // the whole player moves, keeping its shape
+        cell.y = clamp(cell.y - from.y + to.y, r, H - r);
+        cell.px = cell.x;
+        cell.py = cell.y;
+      }
+      const before = p.pub;
+      this._assignPub(p);
+      p.separateAt = now + this._wait();
+      this.gridDirty = true;
+      this._emitInternal({ type: "separated", owner: p.id, ownerPub: before, newPub: p.pub, x: to.x, y: to.y, fromX: from.x, fromY: from.y, mass: this.mass(p) });
     }
   }
 
@@ -694,6 +818,7 @@ export class World {
     this._upkeep();
     this._recordStats();
     this._distributeEvents();
+    if (this.separation) this._separations(); // after the tick is over, so it ends under the old ids
     this.gridDirty = true; // masses changed, so views must see fresh radii
     this.tick++;
   }
@@ -727,7 +852,7 @@ export class World {
       .sort((a, b) => a.d - b.d || a.o.id - b.o.id)
       .slice(0, vision.maxBlobs)
       .map(({ o }) => ({
-        owner: this.publicId(o.player.id),
+        owner: o.player.pub,
         x: r1(o.x),
         y: r1(o.y),
         mass: r1(o.mass),
@@ -740,9 +865,10 @@ export class World {
       .slice(0, vision.maxFood)
       .map(({ o }) => ({ x: r1(o.x), y: r1(o.y), mass: o.mass }));
 
+    // Others appear under the id they had when it happened. You always appear as you are now.
     const events = p.inbox.map((ev) => {
-      const out = { type: ev.type, owner: this.publicId(ev.owner) };
-      if (ev.by !== undefined) out.by = this.publicId(ev.by);
+      const out = { type: ev.type, owner: ev.owner === p.id ? p.pub : ev.ownerPub };
+      if (ev.by !== undefined) out.by = ev.by === p.id ? p.pub : ev.byPub;
       out.x = r1(ev.x);
       out.y = r1(ev.y);
       if (ev.angle !== undefined) out.angle = r3(ev.angle);
@@ -755,7 +881,7 @@ export class World {
       t: r1((this.tick - p.spawnTick) * this.dt),
       world: { width: this.cfg.world.width, height: this.cfg.world.height },
       me: {
-        id: this.publicId(p.id),
+        id: p.pub,
         x: r1(c.x),
         y: r1(c.y),
         mass: r1(this.mass(p)),

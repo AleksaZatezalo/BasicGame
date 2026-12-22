@@ -30,6 +30,7 @@ Strategies are called on every {{decisionEvery}}th tick. They all see the world 
 6. **Food** regrows.
 7. **Upkeep** is charged.
 8. **Events** are handed to the strategies that can see them.
+9. **Separation**, if the arena has it switched on (see [Experimental controls](#experimental-controls)): players whose time has come are moved and renamed.
 
 `move` stays in effect until the next call. `split` and `eject` fire once per call.
 
@@ -48,7 +49,7 @@ A cell **eats** another when both of these hold:
 - its mass is at least {{eat.massRatio}} times the other's mass, and
 - the other's **centre** is inside the eater (distance between centres below the eater's radius).
 
-The eater takes all of the prey's mass at once. Details that matter:
+The eater receives the prey's mass at once: all of it, or the share `killerGain` says ({{killerGain}} here, see [Experimental controls](#experimental-controls)). The prey is removed either way. Details that matter:
 
 - Cells that can't eat each other overlap freely, so equals never fight.
 - A player's own cells never eat each other.
@@ -61,13 +62,14 @@ Because bigger means slower, a cell that can eat you is always slower than you i
 
 ## Actions
 
-A strategy may return any of three actions each call (see [the action dict](/docs/strategy-api#the-action)). Angles are in radians; 0 points along +x (right) and y grows downward.
+A strategy may return any of these actions each call (see [the action dict](/docs/strategy-api#the-action)). Angles are in radians; 0 points along +x (right) and y grows downward.
 
 | Action | What happens |
 |---|---|
 | `move` | Sets the heading of every cell. Omit it and the blob stops. |
 | `split` | Every cell of at least {{split.minMass}} mass halves itself, up to {{cell.maxCells}} cells in total. Each new half starts one radius away in the chosen direction and is launched at {{split.burstSpeedMultiplier}}× its normal speed, decaying evenly to zero over {{split.burstSeconds}} s. That adds {{split.burstSpeedMultiplier}} × {{split.burstSeconds}} ÷ 2 seconds' worth of normal travel. Cooldown: {{split.cooldownSeconds}} s. |
 | `eject` | Every cell of at least {{eject.minMass}} mass pays {{eject.giftCost}} mass and spits a pellet. The pellet leaves at {{eject.speed}} units per second, slows to rest within {{eject.travelSeconds}} s and so travels about {{derived.ejectRange}} units. Whoever absorbs it gains mass: a *different* player gains {{eject.giftBenefit}}, the giver taking it back only {{eject.pelletMass}} (see [Gifts](#gifts)). Cooldown: {{eject.giftCooldown}} s per player. |
+| `spare` | Takes a list of other players' ids instead of an angle. None of your cells will eat a player on the list, until your next call. It limits only you: the player is as easy to eat for everyone else. At most {{vision.maxBlobs}} ids. |
 
 Remarks:
 
@@ -121,9 +123,26 @@ Every player loses `{{upkeep.coefficient}} · M^{{upkeep.exponent}}` mass per se
 - It is charged **per player**. Splitting yourself into cells changes nothing: the total is the same.
 - Because it is convex, mass held by *two* players costs less than the same mass held by one: two players holding 500 each pay about {{derived.pairUpkeepSavingPercent}}% less than one holding 1000. Mass held by a partner saves upkeep, and a gift is how it gets there. See [Concepts](/docs/concepts#public-goods-and-free-riding).
 
+## Experimental controls
+
+Two settings exist so that the rules can be varied on purpose, in experiments run with the simulator. At their defaults they change nothing, and the table shows the values in force.
+
+| Setting | In force | What it does |
+|---|---|---|
+| `killerGain` | {{killerGain}} | The share of a victim's mass that its killer receives, from 0 to 1. The prey is removed either way, and the rest of its mass disappears. It applies to every cell that is eaten and to nothing else: your own cells merging, food and gifts are unaffected. |
+| `meanPartnershipSeconds` | {{meanPartnershipSeconds}} | The mean time between *separations*, in seconds. `Infinity` means never. |
+
+**Separation.** With a finite `meanPartnershipSeconds` every player is separated at random moments. The wait for each is exponential with that mean, so it has no memory: a player that has stayed put for a minute is no more likely to be separated in the next second than a new one. A separation
+
+- moves all of the player's cells, keeping their arrangement, to a free random place, found the way a spawn is (the best of {{spawn.candidates}} random candidates),
+- gives the player a new opaque id, and
+- changes nothing else: mass, cells, `mem` and the pellets it has thrown stay as they were, and it gets no spawn protection.
+
+Nobody is told. Other players see a new id at a new place and have no way to tell which id it replaced, so whatever they believed about the old id is now about nobody. The engine still knows whose pellet is whose, so a separation can't turn a pellet into somebody else's gift. A strategy is not told about its own separation: it sees `view.me.id` change, and a new neighbourhood.
+
 ## Life cycle
 
-1. **Spawn.** At a random spot at least {{spawn.margin}} units from the walls, chosen from 12 candidates as the one with the most free space around it. Mass {{spawn.mass}}, {{spawn.protectionSeconds}} s of protection, an empty `mem`, and a fresh opaque id.
+1. **Spawn.** At a random spot at least {{spawn.margin}} units from the walls, chosen from {{spawn.candidates}} candidates as the one with the most free space around it. Mass {{spawn.mass}}, {{spawn.protectionSeconds}} s of protection, an empty `mem`, and a fresh opaque id.
 2. **Live.** The strategy is called {{derived.decisionHz}} times a second. A strategy can't be swapped while its blob is alive, and every upload is an immutable version.
 3. **Die.** When the last cell is eaten, after {{strategy.maxFaults}} consecutive faults, or when you press **Terminate blob** (on the Play page, the arena, or `POST /api/terminate`). Terminating is a death like any other: you get the post-mortem and the same respawn wait. It is also how you swap strategies mid-life, and a queued player can leave the queue the same way.
 4. **Post-mortem.** You get who ate you, your age, your peak mass, your last {{record.traceSeconds}} s (one point every {{record.traceEverySeconds}} s), your final `mem` and your `print()` output. Pick any of your strategies, or upload a new one, and respawn after {{spawn.respawnSeconds}} s.
@@ -132,7 +151,7 @@ A server restart ends all current lives; they are recorded as `restart`.
 
 ## What a strategy sees
 
-A strategy sees only what is inside its vision: never the leaderboard, never names, and never a label such as "threat" or "ally". Other players are opaque ids that are stable for one life and change when they respawn, so reputation is earned by behaviour and wiped by death.
+A strategy sees only what is inside its vision: never the leaderboard, never names, and never a label such as "threat" or "ally". Other players are opaque ids that are stable for one life and change when they respawn (or are separated, where the arena does that), so reputation is earned by behaviour and wiped by death.
 
 - **Cells, not players.** A player with several cells shows up several times under the same `owner`.
 - **Nearest first.** Cells and pellets are sorted by distance from your blob's centre and cut off at {{vision.maxBlobs}} cells and {{vision.maxFood}} pellets. In a crowd, the far end of your vision is simply missing.

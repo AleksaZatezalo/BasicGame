@@ -36,6 +36,7 @@ export function harnessLimits(config = CONFIG) {
     max_print_lines: s.maxPrintLinesPerCall,
     max_print_chars: s.maxPrintChars,
     max_name: s.maxNameLength,
+    max_spare: config.vision.maxBlobs,
   };
 }
 

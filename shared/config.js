@@ -14,6 +14,10 @@ export const CONFIG = deepFreeze({
   snapshotHz: 10, // live-field snapshots sent to watchers
   capacity: 200, // live blobs, house bots included; extra players queue
 
+  // Two controls for experiments. The defaults are the plain game, which they leave bit-for-bit as it was.
+  killerGain: 1, // 0 to 1: the share of a victim's mass that its killer receives. The prey is always removed and the rest disappears. Merging your own cells is not eating and is unaffected.
+  meanPartnershipSeconds: Infinity, // mean of the exponential wait before a player is separated: moved to a free random place under a new public id, mass kept. Infinity = never
+
   world: { width: 3000, height: 3000, patches: 10 }, // patches x patches grid of food patches
 
   cell: {
@@ -71,6 +75,7 @@ export const CONFIG = deepFreeze({
     protectionSeconds: 3,
     respawnSeconds: 5,
     margin: 150,
+    candidates: 12, // random places tried for a spawn or a separation: the one farthest from every other cell wins
   },
 
   strategy: {

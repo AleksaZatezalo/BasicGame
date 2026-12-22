@@ -37,7 +37,7 @@ The numbers are the defaults in `shared/config.js`. The website's **Docs → Rul
 **Blobs**
 - One account = one live blob = one strategy. A blob can split into up to 8 *cells*; all share the strategy and its memory.
 - `radius = 2·√mass`. Speed falls with size: `1200/√mass` units/s. A cell sees every object whose *edge* is within `400 + 5·radius` of its centre, so big blobs see farther. A strategy receives the union over its cells, cut to the nearest 100 cells and 60 pellets.
-- A cell **eats** another when its mass is at least 1.2× the other's and the other's centre is inside it. The eater takes all of the prey's mass. Cells that can't eat each other overlap freely.
+- A cell **eats** another when its mass is at least 1.2× the other's and the other's centre is inside it. The eater takes all of the prey's mass (`killerGain`, 1 by default: see below). Cells that can't eat each other overlap freely.
 - A player's own cells push apart until they can recombine (20 s after a split). After that the lighter ones drift toward the heaviest ready cell and merge on contact.
 - A blob **dies** when its last cell is eaten, when its strategy is removed for repeated faults, or when you terminate it. Upkeep never shrinks a cell below 20 mass.
 
@@ -45,6 +45,11 @@ The numbers are the defaults in `shared/config.js`. The website's **Docs → Rul
 - `move` steers every cell toward an angle. Omit it to stop.
 - `split` (halve and shoot): every cell with mass ≥ 60 halves itself and shoots the new half toward an angle (4× speed, decaying over 0.5 s; 1 s cooldown). The shot half is an ordinary cell, so it still needs the 1.2× rule to eat: splitting buys reach, not strength.
 - `eject` (feed): every cell with mass ≥ 40 spits a pellet toward an angle (300 units/s, at rest within 1 s, about 150 units away; one eject per player every 5 s). It pays 12 mass (`giftCost`). Whoever touches the pellet absorbs it, which is how you feed another blob, or bait one: a *different* player gains 24 (`giftBenefit`), while its own giver gets back only 10, so feeding yourself never pays.
+- `spare` (a promise): a list of other players' ids that none of your cells will eat, until your next call. It limits only you. A blob that never wants to eat anyone, or only some, says so with it.
+
+**Experimental controls** (for running experiments with the simulator; at their defaults they change nothing)
+- `killerGain` (0 to 1, default 1): the share of an eaten cell's mass that its killer receives. The prey is always removed and the rest disappears. Your own cells merging is not eating and is unaffected.
+- `meanPartnershipSeconds` (default `Infinity`): with a finite value, each player is separated at random moments, with exponentially distributed waits of this mean. A separation moves the player to a free random place and gives it a new opaque id, keeping its mass, so whatever others believed about the old id is about nobody.
 
 **Food**
 - The arena is a 10 × 10 grid of patches. Each patch regrows 1-mass pellets according to its own stock (capacity 30): an emptied patch regrows slowly, a half-full one fastest, and a small seed rate stops any patch dying for good. Stripping a patch hurts everyone who feeds there.
