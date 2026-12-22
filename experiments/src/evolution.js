@@ -13,6 +13,11 @@ export function strategyList(experiment = EXPERIMENT) {
   return Object.entries(experiment.strategies);
 }
 
+// A stored config keeps the strategies as an array of { name, give, kill }, because the order is the order of the labels
+// and the keys of an object are not promised to stay in order through hashing and JSON.
+export const strategiesToArray = (strategies) => Object.entries(strategies).map(([name, behaviour]) => ({ name, ...behaviour }));
+export const strategiesFromArray = (list) => Object.fromEntries(list.map(({ name, ...behaviour }) => [name, behaviour]));
+
 /**
  * Run generations startGeneration .. generations-1 from `labels` (equal shares by default).
  * After each one, onGeneration({ generation, labels, fitness, next, observer, result }) is called with the
