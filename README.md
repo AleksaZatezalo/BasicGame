@@ -22,7 +22,7 @@ You don't need an account, or a blob, to watch: the arena at `/` shows the live 
 
 The first start takes a few seconds while the strategy sandbox boots. If something else already uses port 3737, pick another: `PORT=4000 npm start`. The server accepts connections from this machine only; see [`BIND_ADDRESS`](#running) before changing that, because it runs code that other people upload.
 
-**Status:** working end to end. 121 automated tests pass (29 for the engine rules; 92 for the sandbox, API, admin and dashboard, game flow, spectating, house bots, docs and examples). The web app has been driven in a real browser against the real server, and a load test with 196 blobs and 30 watchers held the 20 Hz tick at about 2 ms per tick with nothing dropped. Not done: running it on the public internet, an independent review of the sandbox (see [the caveat](#strategy-sandbox)), and phone layouts.
+**Status:** working end to end. About 400 automated tests pass: the engine rules, the evolution experiment, the sandbox, API, admin and dashboard, game flow, spectating, house bots, docs and examples, and the experiment's results page. The web app has been driven in a real browser against the real server, and a load test with 196 blobs and 30 watchers held the 20 Hz tick at about 2 ms per tick with nothing dropped. Not done: running it on the public internet, an independent review of the sandbox (see [the caveat](#strategy-sandbox)), and phone layouts.
 
 ## Rules
 
@@ -173,6 +173,7 @@ def tick(view, mem, rng):
 | `/lives`, `/lives/:id` | Your past lives, and the post-mortem (owner only): killer, mass chart, last 30 s on a map, final `mem`, `print()` output. |
 | `/docs/rules`, `/docs/strategy-api`, `/docs/concepts` | Rules, the API reference and the game-theory concepts. |
 | `/docs/examples`, `/docs/examples/:slug` | The example strategies. Each card shows a summary, the concepts it illustrates and a level; each opens to the full source with **Copy**, **Open in editor** and a "what to try" note. |
+| `/lab` | **Lab**: the results of the evolution experiment, read only (see [The evolution experiment](#the-evolution-experiment)): a map of how much a killer gains against how long partnerships last, coloured by the chosen measure (by default the share that tit for tat holds over the last quarter of the generations), with a charted detail for each square. It follows a sweep while it runs. |
 | `/login`, `/register`, `/account` | Accounts, and your API token for uploads from the command line. |
 
 Docs are Markdown files in `docs/`, and numbers in them are `{{tokens}}` that the server fills in from `shared/config.js` when it serves them (a test fails on an unknown token). Examples are `.py` files in `examples/`, each starting with a docstring (title, `summary:`, `concepts:`, `level:`, `try:`) that its card is built from. The same files run as house bots, and `npm test` validates and plays every example, so the docs can't rot.
@@ -223,16 +224,17 @@ From a few headless runs of `server/scripts/simulate.js`: every example with 3 c
 ```
 .
 ├── package.json              npm workspaces; the root scripts run everything
-├── shared/config.js          every number in the rules (hashed into a config version stored with each life)
+├── shared/config.js          every number: the rules (hashed into a config version stored with each life) and the experiment's `lab` section (not)
 ├── engine/                   the simulation: pure, deterministic, no I/O
+├── experiments/              the evolution experiment: strategies, generations, sweeps, statistics, the results database (docs/experiment.md)
 ├── server/
 │   ├── src/                  Express API, WebSocket, accounts, SQLite, the game host
 │   │   ├── sim/              the tick loop (worker thread) and the lockstep runner
 │   │   └── sandbox/          Pyodide sandbox: harness.py, child.js, watchdog.js, pool.js
 │   ├── scripts/simulate.js   headless runs for tuning (below)
 │   └── test/                 API, game-flow, sandbox, docs and example tests
-├── web/                      React + Vite
-├── docs/                     Markdown pages shown on the website
+├── web/                      React + Vite (the /lab page is in src/lab and src/pages/LabPage.jsx)
+├── docs/                     Markdown pages shown on the website, and experiment.md, which is not one of them
 └── examples/                 example strategies (.py)
 ```
 
@@ -249,6 +251,7 @@ JSON everywhere. "Session" means the browser's login cookie.
 | Endpoint | Auth | |
 |---|---|---|
 | `GET /api/config`, `/api/status`, `/api/docs`, `/api/examples` | none | Rules and config version; health and load; doc pages; example strategies |
+| `GET /api/lab/sweeps`, `/api/lab/sweeps/:id`, `/api/lab/sweeps/:id/progress`, `/api/lab/sweeps/:id/cells/:cell` | none | The evolution experiment's results, read only, from the file that `LAB_DB_PATH` names (see [`docs/experiment.md`](docs/experiment.md)) |
 | `GET /api/leaderboard/live` | none | Living players ranked by mass |
 | `GET /api/leaderboard/history?window=24h\|all&sort=peak\|life\|kills` | none | Per strategy version |
 | `POST /api/register`, `/api/login`, `/api/logout` | none / session | Accounts (`handle` 3-20 letters, digits or `_`; password 8-128 characters) |
@@ -287,7 +290,7 @@ npm install     # installs every workspace
 npm run dev     # API + live field on :3737 (auto-restart) and the React app on :5173 (hot reload)
 npm run build   # production build of the web app (web/dist)
 npm start       # one process serving UI, API and live field on http://localhost:3737
-npm test        # 121 tests, about 60 s: the engine, sandbox, API, admin, game flow, docs and every example
+npm test        # about 400 tests, about 90 s: the engine, the experiment, sandbox, API, admin, game flow, docs and every example
 ```
 
 For development open http://localhost:5173: Vite proxies `/api` and `/ws` to the server. If you change the port, set `PORT` for `npm run dev` as well, for example `PORT=4000 npm run dev`.
@@ -301,6 +304,7 @@ For development open http://localhost:5173: Vite proxies `/api` and `/ws` to the
 | `SANDBOX_PROCS` | `min(4, cores - 1)` | strategy sandbox processes for the arena; each uses about 190 MB (plus one more for upload checks) |
 | `TRUST_PROXY` | off | number of reverse proxies in front of the server (`1` for the usual one), so that rate limits and the per-address WebSocket cap see real client addresses and cookies are `Secure` over HTTPS |
 | `REGISTER_LIMIT` | `30` | sign-ups per address per hour |
+| `LAB_DB_PATH` | `data/lab.sqlite` | the experiment's results database, which the `/lab` page reads (read only; the file need not exist) |
 
 ### House bots
 
@@ -345,6 +349,20 @@ node server/scripts/simulate.js --file my_strategy.py --copies 3     # add your 
 ```
 
 Checking a file offline with the same validator: `python3 server/src/sandbox/harness.py check my_strategy.py` (system Python 3; tested with 3.13).
+
+### The evolution experiment
+
+`experiments/` turns the arena into a question that can be asked of it: *we vary how much a killer gains and how long partnerships last, and map where reciprocity survives.* Four strategies (always give, never give, tit for tat, and a tit for tat that eats its partners) compete for 100 places over many generations. The experiment varies two rules, `killerGain` and `meanPartnershipSeconds`, over a 5 by 5 grid with many seeds per cell, and measures each strategy's share, the partnerships and the probability that a partnership continues. **[`docs/experiment.md`](docs/experiment.md) is the full description**: it follows the ODD protocol, lists every parameter, the choices that could bias a result, and what a run costs.
+
+```bash
+npm run lab -- presets        # smoke, pilot and full: how many generations each plays
+npm run lab -- run smoke      # a half-minute check that everything works (4 cells, 2 seeds, 5 generations)
+npm run lab -- status
+npm run lab -- report --format csv
+npm start                     # then open http://localhost:3737/lab: the page follows a sweep while it runs
+```
+
+The results go to `data/lab.sqlite` (`--db` and `LAB_DB_PATH` change it), and a sweep that was stopped continues where it was when the same command is run again. The pilot (2,000 generations, about a quarter of an hour on 16 threads) and the full sweep (150,000 generations, about 12 to 16 hours) have **not** been run: there are no results yet, and the page states no conclusions.
 
 ### Deploying
 

@@ -21,6 +21,15 @@ test("a config version is the same for the same rules, whatever the key order, a
     const b = store.configVersion(tweaked);
     assert.notEqual(b, a);
     assert.equal(store.configVersion(tweaked), b);
+    // the experiment's numbers are not rules of the game: the arena's lives are not told apart by them
+    const experiment = structuredClone(CONFIG);
+    experiment.lab.population += 1;
+    experiment.lab.dashboard.pollSecondsIdle += 1;
+    experiment.lab.grid.killerGain = [0, 1];
+    assert.equal(store.configVersion(experiment), a);
+    const without = structuredClone(CONFIG);
+    delete without.lab;
+    assert.equal(store.configVersion(without), a, "or by there being none");
   } finally {
     store.close();
   }

@@ -120,12 +120,16 @@ export class Store {
 
   // ---- config versions ------------------------------------------------------------------------
 
+  // The version is of the rules of the game. `lab` is the evolution experiment's section, which the game does not read
+  // (and which the results page and the sweep runner take their numbers from): changing it is not a change of rules.
   configVersion(config) {
+    // eslint-disable-next-line no-unused-vars
+    const { lab, ...rules } = config;
     const sorted = (v) =>
       v && typeof v === "object" && !Array.isArray(v)
         ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])]))
         : v;
-    const text = JSON.stringify(sorted(config));
+    const text = JSON.stringify(sorted(rules));
     const hash = createHash("sha256").update(text).digest("hex").slice(0, 16);
     const found = this.prepare("SELECT id FROM config_versions WHERE hash = ?").get(hash);
     if (found) return found.id;
