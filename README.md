@@ -22,7 +22,7 @@ You don't need an account, or a blob, to watch: the arena at `/` shows the live 
 
 The first start takes a few seconds while the strategy sandbox boots. If something else already uses port 3737, pick another: `PORT=4000 npm start`. The server accepts connections from this machine only; see [`BIND_ADDRESS`](#running) before changing that, because it runs code that other people upload.
 
-**Status:** working end to end. 121 automated tests pass (29 for the engine rules; 92 for the sandbox, API, admin and dashboard, game flow, spectating, house bots, docs and examples). The web app has been driven in a real browser against the real server, and a load test with 196 blobs and 30 watchers held the 20 Hz tick at about 2 ms per tick with nothing dropped. Not done: running it on the public internet, an independent review of the sandbox (see [the caveat](#strategy-sandbox)), and phone layouts.
+**Status:** working end to end. 426 automated tests pass (64 for the engine rules and the two experiment controls; 150 for the reciprocity experiment's strategies, evolution, sweeps and statistics; 112 for the sandbox, API, admin and dashboard, lab results, game flow, spectating, house bots, docs and examples; 100 for the lab page's logic). The web app has been driven in a real browser against the real server, with the lab page also checked against a real sweep, one in progress and a full-size synthetic file. A load test with 196 blobs and 30 watchers, made before the experiment's controls were added, held the 20 Hz tick at about 2 ms per tick with nothing dropped. Not done: running it on the public internet, an independent review of the sandbox (see [the caveat](#strategy-sandbox)), and phone layouts (except of the lab page, which was checked at 390 px wide). The reciprocity experiment is built and tested, and no full sweep has been run yet: see [Experiments](#experiments).
 
 ## Rules
 
@@ -171,12 +171,13 @@ def tick(view, mem, rng):
 | `/play` | **Play**: code editor with Python highlighting. *Validate* runs the upload checks plus a dry run on six sample situations and reports errors, run time and `print()` output. *Save as new version* stores it; *Spawn* puts your blob in the arena; *Terminate blob* ends it, and a queued player gets *Leave the queue*. Pick an example from the list to start from it. |
 | `/leaderboard` | Live and history boards. Each row of the live board has a *Watch* button that takes you to that blob in the arena. |
 | `/dashboard` | **Admin only** (the link is in the nav for the admin and nobody else). Live figures for every strategy, updated every second, with the best one named at the top, and the controls for the house bots. See [Admin and the dashboard](#admin-and-the-dashboard). |
+| `/lab` | **Lab**: the results of the reciprocity experiment, for everyone and read-only (see [Experiments](#experiments)). A map of how much a killer gains against how long partnerships last, coloured by reciprocity survival or another metric, with the predicted boundary on request. Click a cell, or two, for the strategies' shares over the generations, how partnerships ended, how long they lasted and where income came from. It follows a sweep while it runs, keeps its state in the address, and exports SVG, PNG and CSV. |
 | `/lives`, `/lives/:id` | Your past lives, and the post-mortem (owner only): killer, mass chart, last 30 s on a map, final `mem`, `print()` output. |
 | `/docs/rules`, `/docs/strategy-api`, `/docs/concepts` | Rules, the API reference and the game-theory concepts. |
 | `/docs/examples`, `/docs/examples/:slug` | The example strategies. Each card shows a summary, the concepts it illustrates and a level; each opens to the full source with **Copy**, **Open in editor** and a "what to try" note. |
 | `/login`, `/register`, `/account` | Accounts, and your API token for uploads from the command line. |
 
-Docs are Markdown files in `docs/`, and numbers in them are `{{tokens}}` that the server fills in from `shared/config.js` when it serves them (a test fails on an unknown token). Examples are `.py` files in `examples/`, each starting with a docstring (title, `summary:`, `concepts:`, `level:`, `try:`) that its card is built from. The same files run as house bots, and `npm test` validates and plays every example, so the docs can't rot.
+Docs are Markdown files in `docs/`, and numbers in them are `{{tokens}}` that the server fills in from `shared/config.js` when it serves them (a test fails on an unknown token). The exception is [`docs/experiment.md`](docs/experiment.md), which the website does not serve: its parameter tables are written out, and a test in `experiments/` fails if any differs from the config or if a setting is missing from them. Examples are `.py` files in `examples/`, each starting with a docstring (title, `summary:`, `concepts:`, `level:`, `try:`) that its card is built from. The same files run as house bots, and `npm test` validates and plays every example, so the docs can't rot.
 
 ## Example strategies
 
@@ -217,13 +218,34 @@ From a few headless runs of `server/scripts/simulate.js`: every example with 3 c
 - **Cooperation happens, and no longer costs the pair anything, but nobody is reliably ahead.** In the full mix only Bayes Trader, Kingmaker, Tit For Tat and Hunting Friendly Tit For Tat give anything (6 to 138 gifts a run each). Tit For Tat gives only after it is given something, so it is fed by the friendly openers: it and Bayes Trader traded 600 to 816 mass each way in two runs (25 to 34 gifts), and it and Hunting Friendly Tit For Tat 1,056 each way in the third. Tit For Tat finished heaviest of the ten in two runs (mean mass 821 and 799) and eighth in the other (646); the Free Rider finished seventh, third and second (689, 734 and 793). In three runs of 15 blobs (5 each of Hunting Friendly Tit For Tat, Bayes Trader and Forager) the first two traded 192 to 936 mass each way. Hunting Friendly Tit For Tat finished heaviest in two of them (749 and 751 against the Forager's 704 and 708) and behind the Forager in the third (653 against 731), and Bayes Trader finished lightest in all three (510 to 628). Against 8 Free Riders, 8 copies put 504 to 600 mass into Free Riders' hands in 600 s (some of it stray pellets that missed their target and were picked up later), against 3,456 to 4,320 among themselves, and the Free Riders still finished heavier in all three runs (mean mass 716 to 759 against 579 to 684). In runs of 12 copies every death (14, 11 and 12 in 600 s) was one copy eating another: a copy hunts any copy that is 20% lighter, however many gifts they traded. Three runs of each mix are anecdote, not a result.
 - The commons effect is small in this crowd: a Resident that never rests finished between 2 mass heavier and 98 lighter than one that does (mean mass 611 to 692 against 595 to 640, with three extra copies of the never-resting variant, same three seeds).
 
+## Experiments
+
+The game is also a lab. [`experiments/`](experiments) puts four strategies in a population and lets selection act on them over many generations in the game's own engine: **ALLC** always gives and never eats, **ALLD** never gives and never eats, **TFT** opens with a gift and then repays gifts one for one, and **BETRAYER** is TFT that also eats a trading partner once it is heavy enough. A sweep varies the two controls of the rules, **how much a killer gains** from what it eats (`killerGain`) and **how long partnerships last** (`meanPartnershipSeconds`), over a grid of cells with many seeds each, and measures where reciprocity survives: the mean share of TFT over the last quarter of the generations, with a bootstrap interval across seeds, against the neutral baseline of one quarter. [`docs/experiment.md`](docs/experiment.md) is the full description in the ODD protocol, with every parameter and every assumption that could bias a result. It reports no results, and neither does the lab page.
+
+```bash
+npm run lab -- sweep --preset smoke      # 8 short runs: a check that the pipeline works, not a result
+npm run lab -- sweep --preset pilot      # the four corners of the grid, 10 seeds, 50 generations
+npm run lab -- sweep --preset full       # 5 x 5 cells, 30 seeds, 200 generations
+npm run lab -- status                    # how far each sweep has got
+npm run lab -- report --format table     # every cell's numbers (or --format json, csv)
+npm run lab -- bench                     # time a few generations here and estimate how long each preset takes
+npm start                                # then open http://localhost:3737/lab
+```
+
+- A sweep is **resumable**: stop it with Ctrl-C and run the same command again. Seeds run in parallel processes (`--procs`; by default two fewer than the logical cores, though more processes than physical cores adds little). A sweep is named (`--name`, by default the preset's), and the same name with a different configuration is refused.
+- The results go to a SQLite file of their own, `data/lab.db` (`LAB_DB_PATH`, or `--db`). Every run keeps the full configuration it was run with, a hash of it, its seed and the git commit, so **run the real sweeps from a committed working tree**.
+- `/lab` reads the same file, read-only, through `GET /api/lab/...` (below), and follows a sweep that is running. Without a file it says how to make one.
+- How long it takes: on the laptop it was developed on (8 cores, 16 threads), `bench` measured about 3 s to play one generation on one core and a throughput that stops improving at about 8 processes, which gives about 16 minutes for `pilot` and about 20 hours for `full` (11 to 26: a generation of ALLD alone costs about half as much as one of ALLC alone, so it depends on who the population turns into). `full` stores about 120 MB. Run `bench` for your own machine.
+- Every number the experiment uses is in `EXPERIMENT` in [`shared/config.js`](shared/config.js), and changing one starts a new configuration, so it needs a new sweep name.
+
 ## Architecture
 
 ```
 .
 ├── package.json              npm workspaces; the root scripts run everything
-├── shared/config.js          every number in the rules (hashed into a config version stored with each life)
+├── shared/config.js          every number in the rules (hashed into a config version stored with each life) and in the experiment
 ├── engine/                   the simulation: pure, deterministic, no I/O
+├── experiments/              the reciprocity experiment: strategies, evolution loop, sweep runner, statistics, the `lab` command
 ├── server/
 │   ├── src/                  Express API, WebSocket, accounts, SQLite, the game host
 │   │   ├── sim/              the tick loop (worker thread) and the lockstep runner
@@ -236,6 +258,7 @@ From a few headless runs of `server/scripts/simulate.js`: every example with 3 c
 ```
 
 - **Engine**: plain JavaScript (ES modules) with a fixed timestep and a seeded PRNG, so the same inputs give the same world. That makes unit tests and, later, replays possible.
+- **Experiments**: plain JavaScript like the engine, and the only part that writes the lab's results. The four strategies are functions of the same view a Python strategy is given (in JavaScript, not through the sandbox), a generation is a fresh engine world, and a sweep plays each (cell, seed) in its own process, storing every generation together with a checkpoint in a SQLite file of its own. The server's `/api/lab` and the `/lab` page only read that file.
 - **Server**: Node.js 24+. The main thread handles HTTP, WebSocket fan-out, accounts and SQLite. The tick loop runs in a worker thread so that traffic never waits on it. Every 4th tick the worker builds a view per blob, hands the calls to a pool of sandbox processes and applies each action when its result arrives. A result that comes back too late is dropped and the blob keeps its last move. Snapshots go to every connected viewer at 10 Hz as deltas; the host also keeps the current picture, so a viewer who connects is sent the whole field once, on its own, and then follows the deltas.
 - **Database**: SQLite through Node's built-in `node:sqlite` (no native add-ons). Tables: `accounts` (with the `is_admin` flag), `sessions`, `strategies` (immutable versions), `lives` (strategy, config version, spawn and death time, peak mass, kills, killer, final `mem`, `print()` output, last 30 s trace), `config_versions` and `settings` (the saved bot mix). Leaderboards are queries over `lives`. World state is in memory, so a server restart ends all current lives (recorded as `restart`).
 - **Web**: React + Vite, a canvas renderer that interpolates snapshots, and a CodeMirror editor. Names, handles and strategy text are always rendered as text, never HTML.
@@ -259,6 +282,8 @@ JSON everywhere. "Session" means the browser's login cookie.
 | `POST /api/spawn` | session | `{strategyId}`; `202` with your state (`alive`, or `queued` if the arena is full). `404` not yours, `409` already alive or queued, `429` respawn cooldown, `503` arena starting, restarting or unable to place you right now |
 | `POST /api/terminate` | session | End your blob now, or leave the queue. `200` with your new state (`idle`), sent once the life is recorded, so the post-mortem can be read at once. `409` nothing to terminate, or the blob is still being placed; `503` arena restarting or not answering |
 | `GET /api/lives`, `/api/lives/:id` | session | Your past lives; one post-mortem |
+| `GET /api/lab/sweeps` | none | The experiment's sweeps, newest first, each with its progress, and the page's polling settings. `{"available": false, "problem": ...}` when there is no results file, or it is empty, old or unreadable |
+| `GET /api/lab/sweeps/:ref`, `.../progress`, `.../cell?killerGain=&meanPartnership=` | none | One sweep (`:ref` is its name or numeric id): every cell's metrics with intervals and the prediction's numbers; how far it has got; the history and mechanisms of one cell (`meanPartnership=never` for no separation). GET only, read from the lab's own file in a worker thread, rate limited |
 | `GET /api/admin/dashboard?window=5m\|15m\|1h` | admin | A row of figures per strategy for the window (default `15m`), the arena's load and the bot mix. `401` without a login or with an API token, `403` for any account but the admin |
 | `PUT /api/admin/bots` | admin | `{"mix": {"hunter": 10, "forager": 5}}` replaces the whole bot mix. `200` with the bots as they are now; `422` for a count that isn't a whole number, an example that doesn't exist, or more than 200 bots |
 | `PUT /api/admin/bots/:slug` | admin | `{"count": 3}` sets one example's count and leaves the others. `404` for an unknown example, `422` for a bad count |
@@ -286,7 +311,8 @@ npm install     # installs every workspace
 npm run dev     # API + live field on :3737 (auto-restart) and the React app on :5173 (hot reload)
 npm run build   # production build of the web app (web/dist)
 npm start       # one process serving UI, API and live field on http://localhost:3737
-npm test        # 121 tests, about 60 s: the engine, sandbox, API, admin, game flow, docs and every example
+npm test        # 426 tests, about 90 s to 2 min: the engine, the experiment, sandbox, API, admin, game flow, docs, every example and the lab page's logic
+npm run lab -- sweep --preset smoke   # the reciprocity experiment (see Experiments)
 ```
 
 For development open http://localhost:5173: Vite proxies `/api` and `/ws` to the server. If you change the port, set `PORT` for `npm run dev` as well, for example `PORT=4000 npm run dev`.
@@ -296,6 +322,7 @@ For development open http://localhost:5173: Vite proxies `/api` and `/ws` to the
 | `PORT` | `3737` | HTTP and WebSocket port |
 | `BIND_ADDRESS` | `127.0.0.1` | which address to listen on. The default accepts connections from this machine only. `0.0.0.0` accepts them from the network (needed inside a container); the server then logs a warning, because anyone who can reach it can register and upload code |
 | `DB_PATH` | `data/arena.db` | SQLite file, created on first run |
+| `LAB_DB_PATH` | `data/lab.db` | the experiment's results, which `npm run lab` writes and the server reads, read-only. The server starts without it, and `/lab` then says how to make one |
 | `HOUSE_BOTS` | `20` | the house bots: a number (`0` for an empty arena), or a list of examples with counts such as `hunter:10,forager:5`. Setting it replaces the mix that the admin saved; unset, the saved mix is used, or 20 on a new database. See below. `npm start -- --bots ...` sets the same thing |
 | `SANDBOX_PROCS` | `min(4, cores - 1)` | strategy sandbox processes for the arena; each uses about 190 MB (plus one more for upload checks) |
 | `TRUST_PROXY` | off | number of reverse proxies in front of the server (`1` for the usual one), so that rate limits and the per-address WebSocket cap see real client addresses and cookies are `Secure` over HTTPS |
