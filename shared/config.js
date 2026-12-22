@@ -93,4 +93,63 @@ export const CONFIG = deepFreeze({
     traceEverySeconds: 0.5,
     maxEvents: 200, // events buffered per player between strategy calls
   },
+
+  // The evolution experiment (experiments/, docs/experiment.md). The game does not read this section, and
+  // nothing in experiments/ or the /lab page has a number of its own: what depends on the rules above (what a
+  // gift costs, how long the cooldown is, how heavy a cell must be to eat another) is read from them.
+  lab: {
+    strategies: ["ALLC", "ALLD", "TFT", "BETRAYER"], // in this order everywhere: tables, charts, the database
+    population: 100, // players per generation, shared equally by the strategies at the start
+    generationSeconds: 300, // simulated seconds per generation; nobody respawns
+    startMass: 100, // every player starts every generation with this mass, at a random place
+    mutationRate: 0.01, // the chance that a child takes a random other strategy than its parent's
+
+    // What the four strategies do. They share all of it: they differ only in whom they give to and whom they
+    // eat (see experiments/src/strategies.js). Distances are in arena units, times in simulated seconds.
+    behaviour: {
+      dangerDistance: 130, // flee from a cell that can eat us once its edge is this close to our centre
+      fleeSoftening: 30, // a threat pushes with 1 / (its edge distance + this)
+      fleeLookaheadSeconds: 1.5, // a direction is free if this many seconds of travel along it stay inside the arena...
+      fleeWallMargin: 20, // ...and this far, plus our radius, from the walls
+      fleeTurnRadians: 0.5, // between the directions tried: 0, +1 turn, -1 turn, +2, -2, ...
+      fleeDirections: 12, // how many are tried before giving up and running straight away
+      foodDetour: 20, // a pellet is worth its mass / (its distance + this)
+      reach: 90, // throw a gift when the other cell's edge is this close (a pellet flies about 150 units)
+      giftRange: 250, // look for somebody to give to only inside this distance
+      openEverySeconds: 8, // between opening gifts to strangers, so that a crowd of strangers cannot drain us
+      patienceSeconds: 20, // how long a gift is waited for to be repaid, and a debt we owe is kept
+      maxOwed: 2, // gifts we owe one player, at most
+      maxShots: 2, // pellets thrown at one player for one gift before we let it go
+      minGiveMass: 100, // never give below this mass
+      chaseSeconds: 6, // without getting closer to the victim for this long, give the chase up
+      chaseProgress: 5, // getting closer means at least this many units closer than ever before
+      sulkSeconds: 20, // and leave that player alone this long
+      maxLeadSeconds: 1.5, // aim at where a moving cell will be, looking ahead at most this long
+    },
+
+    // A partnership is two players who have each given the other a gift. It ends when one of them separates,
+    // one eats the other, a third player eats one of them, nobody gives for this long, or the generation ends.
+    partnership: { inactivitySeconds: 60 },
+
+    // How results are summarised.
+    stats: {
+      survivalWindow: 0.25, // reciprocity survival is the mean TFT share over this last fraction of the generations
+      bootstrapResamples: 10000, // over seeds
+      confidence: 0.95,
+      seed: 20240601, // for the bootstrap's own random numbers, so a report is the same every time it is made
+    },
+
+    // The sweep: every pair from these two lists is one cell of the map.
+    grid: {
+      killerGain: [0, 0.25, 0.5, 0.75, 1], // how much a killer gains from what it eats
+      meanPartnershipSeconds: [15, 30, 60, 120, 240], // how long a player stays before it separates, on average
+    },
+
+    // How much of the grid to run, how many seeds (independent repeats) and how many generations each.
+    presets: {
+      smoke: { cells: "corners", seeds: 2, generations: 5 }, // a quick check that everything works
+      pilot: { cells: "corners", seeds: 10, generations: 50 },
+      full: { cells: "all", seeds: 30, generations: 200 },
+    },
+  },
 });

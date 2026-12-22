@@ -1,6 +1,7 @@
 import { mulberry32, hash32 } from "./rng.js";
 
 const GRID = 300; // spatial hash bucket size for cell queries
+const PATCH_SLACK = 1e-6; // distances to a patch are shortened by this much, so rounding can never hide a pellet in it
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -285,6 +286,7 @@ export class World {
       spawnTick: this.tick,
       protectedUntil: this.tick + this.ticks(cfg.spawn.protectionSeconds),
       kills: 0,
+      income: { food: 0, gift: 0, own: 0, kill: 0 }, // mass gained, by where it came from (not counting what upkeep took)
       peakMass: 0,
       lastMass: 0,
       splitReady: 0,
@@ -659,8 +661,12 @@ export class World {
         let gain = p.mass;
         if (p.owner === pa.id) {
           gain = this.cfg.eject.pelletMass; // taking your own pellet back returns less than the gift cost
+          pa.income.own += gain;
         } else if (p.owner !== 0) {
           this._emit({ type: "absorbed", owner: p.owner, ownerPub: p.ownerPub, by: pa.id, x: p.x, y: p.y, mass: gain });
+          pa.income.gift += gain;
+        } else {
+          pa.income.food += gain;
         }
         a.mass += gain;
         this._removePellet(p);
@@ -691,7 +697,9 @@ export class World {
   // player's own cells is not eating, and always keeps all of the mass.)
   _eatCell(a, b) {
     const victim = b.player;
-    a.mass += b.mass * this.cfg.killerGain;
+    const gain = b.mass * this.cfg.killerGain;
+    a.mass += gain;
+    a.player.income.kill += gain;
     this._emit({ type: "eaten", owner: victim.id, by: a.player.id, x: b.x, y: b.y });
     this._removeCell(b);
     if (victim.cells.length === 0) {
@@ -815,38 +823,7 @@ export class World {
     this._ensureGrid();
     const { vision } = this.cfg;
     const c = this.centroid(p);
-
-    const seen = new Map();
-    const pellets = new Map();
-    for (const cell of p.cells) {
-      const V = vision.base + vision.perRadius * this.radius(cell.mass);
-      this._forCellsNear(cell.x, cell.y, V + this.maxRadius, (o) => {
-        if (o.player === p || seen.has(o.id)) return;
-        if (Math.hypot(o.x - cell.x, o.y - cell.y) - this.radius(o.mass) <= V) seen.set(o.id, o);
-      });
-      this._forPelletsNear(cell.x, cell.y, V, (pel) => {
-        if (!pellets.has(pel.id)) pellets.set(pel.id, pel);
-      });
-    }
-
-    const dist2 = (o) => (o.x - c.x) * (o.x - c.x) + (o.y - c.y) * (o.y - c.y);
-    const blobs = [...seen.values()]
-      .map((o) => ({ o, d: dist2(o) }))
-      .sort((a, b) => a.d - b.d || a.o.id - b.o.id)
-      .slice(0, vision.maxBlobs)
-      .map(({ o }) => ({
-        owner: o.player.pub,
-        x: r1(o.x),
-        y: r1(o.y),
-        mass: r1(o.mass),
-        vx: r1(o.vx),
-        vy: r1(o.vy),
-      }));
-    const food = [...pellets.values()]
-      .map((o) => ({ o, d: dist2(o) }))
-      .sort((a, b) => a.d - b.d || a.o.id - b.o.id)
-      .slice(0, vision.maxFood)
-      .map(({ o }) => ({ x: r1(o.x), y: r1(o.y), mass: o.mass }));
+    const { blobs, food } = p.cells.length === 1 ? this._observeOne(p, c) : this._observeMany(p, c);
 
     const events = p.inbox.map((ev) => {
       // Events that involve the viewer name it by its id now, which is the only one it knows.
@@ -881,6 +858,139 @@ export class World {
       food,
       events,
     };
+  }
+
+  // What a player sees: the cells and pellets within the vision of any of its cells, the nearest first
+  // (nearest to the centre of mass, the lower id first among equals), at most maxBlobs and maxFood of them.
+  // _observeMany is the definition. _observeOne gives exactly the same answer for a player with one cell, much
+  // faster, which matters to anything that builds thousands of views a second; a test holds them to it.
+  _observeMany(p, c) {
+    const { vision } = this.cfg;
+    const seen = new Map();
+    const pellets = new Map();
+    for (const cell of p.cells) {
+      const V = vision.base + vision.perRadius * this.radius(cell.mass);
+      this._forCellsNear(cell.x, cell.y, V + this.maxRadius, (o) => {
+        if (o.player === p || seen.has(o.id)) return;
+        if (Math.hypot(o.x - cell.x, o.y - cell.y) - this.radius(o.mass) <= V) seen.set(o.id, o);
+      });
+      this._forPelletsNear(cell.x, cell.y, V, (pel) => {
+        if (!pellets.has(pel.id)) pellets.set(pel.id, pel);
+      });
+    }
+
+    const dist2 = (o) => (o.x - c.x) * (o.x - c.x) + (o.y - c.y) * (o.y - c.y);
+    const blobs = [...seen.values()]
+      .map((o) => ({ o, d: dist2(o) }))
+      .sort((a, b) => a.d - b.d || a.o.id - b.o.id)
+      .slice(0, vision.maxBlobs)
+      .map(({ o }) => ({
+        owner: o.player.pub,
+        x: r1(o.x),
+        y: r1(o.y),
+        mass: r1(o.mass),
+        vx: r1(o.vx),
+        vy: r1(o.vy),
+      }));
+    const food = [...pellets.values()]
+      .map((o) => ({ o, d: dist2(o) }))
+      .sort((a, b) => a.d - b.d || a.o.id - b.o.id)
+      .slice(0, vision.maxFood)
+      .map(({ o }) => ({ x: r1(o.x), y: r1(o.y), mass: o.mass }));
+    return { blobs, food };
+  }
+
+  _observeOne(p, c) {
+    const { vision } = this.cfg;
+    const cell = p.cells[0];
+    const V = vision.base + vision.perRadius * this.radius(cell.mass);
+
+    const near = [];
+    this._forCellsNear(cell.x, cell.y, V + this.maxRadius, (o) => {
+      if (o.player === p) return; // a cell is in one bucket only, so nothing is seen twice
+      if (Math.hypot(o.x - cell.x, o.y - cell.y) - this.radius(o.mass) <= V) near.push(o);
+    });
+    const dist2 = (o) => (o.x - c.x) * (o.x - c.x) + (o.y - c.y) * (o.y - c.y);
+    const blobs = near
+      .map((o) => ({ o, d: dist2(o) }))
+      .sort((a, b) => a.d - b.d || a.o.id - b.o.id)
+      .slice(0, vision.maxBlobs)
+      .map(({ o }) => ({
+        owner: o.player.pub,
+        x: r1(o.x),
+        y: r1(o.y),
+        mass: r1(o.mass),
+        vx: r1(o.vx),
+        vy: r1(o.vy),
+      }));
+
+    // The nearest maxFood pellets, kept in order as they are found, so that nothing is collected, sorted and
+    // thrown away. The patches that could hold any are taken nearest first, and once the list is full a patch
+    // that cannot hold anything nearer than its last entry ends the search: everything after it is further still.
+    const K = vision.maxFood;
+    const keys = (this._foodKeys ??= new Float64Array(K));
+    const ids = (this._foodIds ??= new Float64Array(K));
+    const refs = (this._foodRefs ??= new Array(K));
+    const n = this.cfg.world.patches;
+    const window = (this._window ??= new Int32Array(n * n));
+    const bound = (this._windowBound ??= new Float64Array(n * n));
+    const pw = this.patchW;
+    const ph = this.patchH;
+    const V2 = V * V;
+    const px0 = clamp(Math.floor((cell.x - V) / pw), 0, n - 1);
+    const px1 = clamp(Math.floor((cell.x + V) / pw), 0, n - 1);
+    const py0 = clamp(Math.floor((cell.y - V) / ph), 0, n - 1);
+    const py1 = clamp(Math.floor((cell.y + V) / ph), 0, n - 1);
+    let patchesFound = 0;
+    for (let py = py0; py <= py1; py++) {
+      const y0 = py * ph;
+      const dy = Math.max(0, y0 - cell.y, cell.y - (y0 + ph)) - PATCH_SLACK;
+      for (let px = px0; px <= px1; px++) {
+        const patch = this.patches[py * n + px];
+        if (patch.pellets.size === 0) continue;
+        const x0 = px * pw;
+        const dx = Math.max(0, x0 - cell.x, cell.x - (x0 + pw)) - PATCH_SLACK;
+        const lower = (dx > 0 ? dx * dx : 0) + (dy > 0 ? dy * dy : 0); // nothing in this patch is nearer than this
+        if (lower > V2) continue;
+        let i = patchesFound++;
+        while (i > 0 && bound[i - 1] > lower) {
+          bound[i] = bound[i - 1];
+          window[i] = window[i - 1];
+          i--;
+        }
+        bound[i] = lower;
+        window[i] = py * n + px;
+      }
+    }
+    let count = 0;
+    for (let w = 0; w < patchesFound; w++) {
+      if (count === K && bound[w] > keys[K - 1]) break;
+      for (const q of this.patches[window[w]].pellets.values()) {
+        const dx = q.x - cell.x;
+        const dy = q.y - cell.y;
+        if (dx * dx + dy * dy > V2) continue;
+        const d = (q.x - c.x) * (q.x - c.x) + (q.y - c.y) * (q.y - c.y);
+        if (count === K && (d > keys[K - 1] || (d === keys[K - 1] && q.id > ids[K - 1]))) continue;
+        let i = count < K ? count : K - 1;
+        while (i > 0 && (keys[i - 1] > d || (keys[i - 1] === d && ids[i - 1] > q.id))) {
+          keys[i] = keys[i - 1];
+          ids[i] = ids[i - 1];
+          refs[i] = refs[i - 1];
+          i--;
+        }
+        keys[i] = d;
+        ids[i] = q.id;
+        refs[i] = q;
+        if (count < K) count++;
+      }
+    }
+    const food = new Array(count);
+    for (let i = 0; i < count; i++) {
+      const q = refs[i];
+      food[i] = { x: r1(q.x), y: r1(q.y), mass: q.mass };
+      refs[i] = null;
+    }
+    return { blobs, food };
   }
 
   // ---- views for watchers --------------------------------------------------------------------

@@ -1,0 +1,20 @@
+{
+  "name": "@arena/experiments",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The evolution experiment: strategies, the generation loop, the sweep and its metrics.",
+  "exports": {
+    ".": "./src/index.js",
+    "./stats": "./src/stats.js",
+    "./store": "./src/store.js"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=2 \"test/*.test.js\"",
+    "lab": "node src/cli.js"
+  },
+  "dependencies": {
+    "@arena/engine": "*",
+    "@arena/shared": "*"
+  }
+}
