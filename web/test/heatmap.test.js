@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { colorDomain, heatmapScene } from "../src/lab/heatmap.js";
-import { describeCell } from "../src/lab/model.js";
-import { THEME, textOn, viridis } from "../src/lab/palette.js";
-import { formatMetric, textWidth } from "../src/lab/scale.js";
+import { describeCell, describeShares } from "../src/lab/model.js";
+import { STRATEGY_COLORS, THEME, textOn, viridis } from "../src/lab/palette.js";
+import { formatMetric, formatValue, textWidth } from "../src/lab/scale.js";
 import { sceneTexts, toSvgString, withHeading } from "../src/lab/svg.js";
 import { crossingsAlongRow, gainAt } from "../src/lab/boundary.js";
 import { NAMES_WITH_PREDATOR, makeSummary, withMeasured } from "./fixture.js";
@@ -375,17 +375,19 @@ test("everything drawn is inside the scene, the key under a small grid and its l
     makeSummary({ gains: [0, 0.5, 1], lengths: [15, 60, Infinity] }),
   ];
   for (const s of grids) {
-    for (const metric of Object.keys(s.metrics)) {
+    for (const view of ["metric", "shares"]) {
+    for (const metric of view === "shares" ? ["tftShare"] : Object.keys(s.metrics)) {
       for (const showBoundary of [false, true]) {
-        const { scene } = heatmapScene({ summary: s, metric, showBoundary, opened: ["0:15"] });
+        const { scene } = heatmapScene({ summary: s, metric, view, showBoundary, opened: ["0:15"] });
         const walk = (items) => items.flatMap((i) => (i.t === "g" ? walk(i.items) : [i]));
         for (const t of walk(scene.items).filter((i) => i.t === "text")) {
           const r = reach(t);
-          const where = `${s.sweep.axes.killerGain.length}x${s.sweep.axes.meanPartnershipSeconds.length} ${metric} boundary=${showBoundary}: "${t.text}" reaches x ${r.x0.toFixed(0)}..${r.x1.toFixed(0)}, y ${r.y0.toFixed(0)}..${r.y1.toFixed(0)} in ${scene.width} x ${scene.height}`;
+          const where = `${s.sweep.axes.killerGain.length}x${s.sweep.axes.meanPartnershipSeconds.length} ${view} ${metric} boundary=${showBoundary}: "${t.text}" reaches x ${r.x0.toFixed(0)}..${r.x1.toFixed(0)}, y ${r.y0.toFixed(0)}..${r.y1.toFixed(0)} in ${scene.width} x ${scene.height}`;
           assert.ok(r.x0 >= -1 && r.x1 <= scene.width + 1, where);
           assert.ok(r.y0 >= -1 && r.y1 <= scene.height + 1, where);
         }
       }
+    }
     }
   }
 });
@@ -419,4 +421,192 @@ test("the cells are the same whichever metric is shown, and only their numbers a
   const fills = (r) => groups(r.scene).map((g) => fillOf(r.scene, g.hit.id));
   assert.notDeepEqual(fills(a), fills(b));
   assert.equal(a.scene.width, b.scene.width);
+});
+
+// ---- the view of every strategy's share ---------------------------------------------------------------------------
+
+const five = makeSummary({ names: NAMES_WITH_PREDATOR, seeds: 3, finished: 3, partial: 0 });
+const sharesOf = (cell, names) => names.map((n) => cell.tailShares[n].mean);
+// the bands of a cell: the rectangles under its text with a strategy's colour, from the top down
+const bandsOf = (scene, key) => underFor(scene, key).items.filter((i) => i.t === "rect" && Object.values(STRATEGY_COLORS).includes(i.fill));
+const bandLabels = (scene, key) => groupFor(scene, key).items.filter((i) => i.t === "text");
+const FRAME = 3;
+
+test("in the view of every strategy's share each cell is cut into a band for each strategy, from the top in the sweep's order, as tall as its share", () => {
+  const { scene, domain } = heatmapScene({ summary: five, view: "shares" });
+  assert.equal(domain, null, "there is no colour scale: the colours are the strategies'");
+  assert.equal(groups(scene).length, 9);
+  for (const cell of five.cells) {
+    const key = `${cell.killerGain}:${cell.meanPartnership}`;
+    const box = underFor(scene, key).items[0];
+    const bands = bandsOf(scene, key);
+    assert.equal(bands.length, 5, key);
+    assert.deepEqual(bands.map((b) => b.fill), NAMES_WITH_PREDATOR.map((n) => STRATEGY_COLORS[n]), "ALLC at the top, PREDATOR at the bottom");
+    const inner = box.h - 2 * FRAME;
+    const shares = sharesOf(cell, NAMES_WITH_PREDATOR);
+    bands.forEach((b, i) => {
+      assert.ok(Math.abs(b.h - shares[i] * inner) < 1e-9, `${key} ${NAMES_WITH_PREDATOR[i]}: ${b.h} high for a share of ${shares[i]}`);
+      assert.ok(b.x === box.x + FRAME && Math.abs(b.w - (box.w - 2 * FRAME)) < 1e-9, "as wide as the cell inside its frame");
+      if (i > 0) assert.ok(Math.abs(b.y - (bands[i - 1].y + bands[i - 1].h)) < 1e-9, "each starts where the one above ends");
+    });
+    assert.ok(Math.abs(bands[0].y - (box.y + FRAME)) < 1e-9);
+    assert.ok(Math.abs(bands[4].y + bands[4].h - (box.y + box.h - FRAME)) < 1e-6, "and together they fill the cell");
+  }
+});
+
+const WORDS = /^[A-Z]/; // a label that starts with a strategy's name
+test("the bands that are tall enough say their share, with their strategy's name where every one of them has the room for it, and nothing where a share does not fit", () => {
+  const { scene } = heatmapScene({ summary: five, view: "shares" });
+  for (const cell of five.cells) {
+    const key = `${cell.killerGain}:${cell.meanPartnership}`;
+    const bands = bandsOf(scene, key);
+    const labels = bandLabels(scene, key);
+    NAMES_WITH_PREDATOR.forEach((name, i) => {
+      const value = formatValue(cell.tailShares[name].mean, 3);
+      const label = labels.find((t) => t.text === `${name} ${value}` || t.text === value);
+      if (bands[i].h < 12) assert.equal(label, undefined, `${key} ${name}: a band ${bands[i].h.toFixed(1)} high is not named`);
+      else {
+        assert.ok(label, `${key} ${name} (${bands[i].h.toFixed(1)} high) has its label`);
+        assert.equal(label.text, `${name} ${value}`, "a wide cell has the room for both");
+        assert.ok(Math.abs(label.y - 4 - (bands[i].y + bands[i].h / 2)) < 0.6, "in the middle of its band");
+        assert.equal(label.fill, textOn(bands[i].fill), "in the ink that reads on its colour");
+      }
+    });
+  }
+
+  // narrower cells have the room for a share but not for the longest name with it: every band of a cell then says only its share
+  const narrow = makeSummary({ names: NAMES_WITH_PREDATOR, gains: [0, 0.2, 0.4, 0.6, 0.8, 1], lengths: [15, 240], seeds: 3, finished: 3, partial: 0 });
+  const { scene: thin, cells } = heatmapScene({ summary: narrow, view: "shares" });
+  const box = cells.find((c) => c.key === "0.4:240");
+  assert.ok(textWidth("ALLC 0.000", 10.5, 600) + 12 <= box.w - 6, "the shortest name and a share would fit, which is the case that must not be mixed with the others");
+  assert.ok(textWidth("PREDATOR 0.000", 10.5, 600) + 12 > box.w - 6, "the longest would not");
+  const shown = bandLabels(thin, "0.4:240").map((t) => t.text);
+  assert.ok(shown.length >= 3 && shown.every((t) => /^[01]\.\d{3}$/.test(t)), `only shares, for every band: ${shown}`);
+  for (const key of cells.map((c) => c.key)) {
+    const forms = new Set(bandLabels(thin, key).map((t) => WORDS.test(t.text)));
+    assert.ok(forms.size <= 1, `${key}: one form in a cell, not ${[...bandLabels(thin, key).map((t) => t.text)]}`);
+  }
+
+  // a cell narrower than a share has none, and its bands are there all the same
+  const uneven = makeSummary({ names: NAMES_WITH_PREDATOR, gains: [0, 0.05, 1], lengths: [15, 240], seeds: 3, finished: 3, partial: 0 });
+  const { scene: pilot, cells: pilotCells } = heatmapScene({ summary: uneven, view: "shares" });
+  const sliver = pilotCells.find((c) => c.key === "0:15");
+  assert.ok(sliver.w - 6 < textWidth("0.000", 10.5, 600) + 12, `a cell ${sliver.w.toFixed(1)} px across has no room for a share`);
+  assert.equal(bandLabels(pilot, "0:15").length, 0);
+  assert.equal(bandsOf(pilot, "0:15").length, 5);
+  assert.ok(bandLabels(pilot, "1:240").length >= 3, "and the wide cells say theirs");
+  assert.ok(bandLabels(pilot, "1:240").every((t) => WORDS.test(t.text)));
+});
+
+test("a cell in the view of every strategy's share says all of the shares for anyone who cannot see them, and is as easy to open", () => {
+  const { scene } = heatmapScene({ summary: five, view: "shares", opened: ["0.5:60"] });
+  for (const cell of five.cells) {
+    const g = groupFor(scene, `${cell.killerGain}:${cell.meanPartnership}`);
+    const open = cell.killerGain === 0.5 && cell.meanPartnership === 60;
+    assert.equal(g.hit.label, describeShares(five, cell) + (open ? " Open as A." : ""));
+    assert.equal(g.title, g.hit.label);
+  }
+  const cell = five.cells.find((c) => c.killerGain === 0.5 && c.meanPartnership === 60);
+  const expected = `Killer gain 0.5, partnerships last 60 s: share of the population, ${NAMES_WITH_PREDATOR.map((n) => `${n} ${cell.tailShares[n].mean.toFixed(3)}`).join(", ")}, from 3 seeds. w minus its threshold \u2212${(-cell.theory.margin.value).toFixed(3)}.`;
+  assert.equal(describeShares(five, cell), expected);
+  assert.match(expected, /ALLC 0\.\d{3}, ALLD 0\.\d{3}, TFT 0\.\d{3}, BETRAYER 0\.\d{3}, PREDATOR 0\.\d{3}, from 3 seeds/);
+  assert.ok(groupFor(scene, "0.5:60").items.some((i) => i.t === "rect" && i.sw === 3), "an open cell has its heavy outline");
+  assert.ok(groupFor(scene, "0.5:60").items.some((i) => i.t === "text" && i.text === "A"), "and its letter");
+  assert.equal(describeShares(five, { ...cell, tailShares: {}, seedsDone: 0, seedsStarted: 0 }), "Killer gain 0.5, partnerships last 60 s: no seed has finished (not started).");
+  const part = describeShares(summary, summary.cells[0]);
+  assert.match(part, /, from 3 of 4 seeds, not complete\./);
+  for (const c of five.cells) assert.ok(!CONCLUSION_WORDS.test(describeShares(five, c)));
+});
+
+test("the key of the view names each strategy in its colour, in the order of the bands, and says what the bands are and what equal ones would be", () => {
+  for (const [s, baseline, names] of [[five, "0.20", NAMES_WITH_PREDATOR], [summary, "0.25", ["ALLC", "ALLD", "TFT", "BETRAYER"]]]) {
+    const { scene } = heatmapScene({ summary: s, view: "shares" });
+    const swatches = scene.items.filter((i) => i.t === "rect" && i.w === 16 && i.h === 16 && Object.values(STRATEGY_COLORS).includes(i.fill));
+    assert.deepEqual(swatches.map((r) => r.fill), names.map((n) => STRATEGY_COLORS[n]));
+    assert.ok(swatches.every((r, i) => i === 0 || r.y > swatches[i - 1].y), "one under another, in order");
+    const written = scene.items.filter((i) => i.t === "text" && i.x > swatches[0].x + 20 && Math.abs(i.x - (swatches[0].x + 24)) < 1);
+    assert.deepEqual(written.map((t) => t.text), names, "each named beside its swatch");
+    const all = sceneTexts(scene).join(" ");
+    assert.match(all, /Bands, from the top/);
+    assert.ok(all.includes("Each band is as tall as that strategy's mean share of the population."));
+    assert.ok(all.includes(`neutral baseline, ${baseline}, the bands would be equal`), `the baseline is one over the number of strategies: ${baseline}`);
+    assert.ok(!scene.items.some((i) => i.t === "text" && i.text === "neutral baseline"), "the colour bar's mark of the baseline is not there");
+    assert.equal(scene.items.filter((i) => i.t === "rect" && i.w === 16 && i.fill && !Object.values(STRATEGY_COLORS).includes(i.fill)).length, 0, "and no colour bar");
+  }
+});
+
+test("the view of every strategy's share has its own heading and description, which draw no conclusion, and keeps the key's notes for what a cell can be", () => {
+  const { scene } = heatmapScene({ summary: summary, view: "shares", showBoundary: true });
+  assert.equal(scene.heading.title, "Strategy shares: mean share of each strategy over the last 2 of 8 generations");
+  assert.equal(scene.heading.subtitle, "share of the population. Each cell is cut into a band for each strategy, as tall as its mean share over the seeds that have finished. The intervals over seeds are in the table.");
+  assert.match(scene.desc, /Each cell is cut into a band for each of ALLC, ALLD, TFT, BETRAYER, as tall as that strategy's share of the population\./);
+  for (const t of [...sceneTexts(scene), scene.heading.title, scene.heading.subtitle, scene.desc, scene.title]) assert.ok(!CONCLUSION_WORDS.test(t), `"${t}"`);
+  const all = sentences(scene);
+  assert.ok(all.includes("fewer seeds have finished than are planned"), "the cells that are not complete are marked as they are in the other view");
+  assert.ok(all.includes("predicted boundary: w equals its threshold"));
+  assert.ok(!all.includes("to scale") && !all.includes("log scale"), "an even grid has nothing to say about its spacing");
+  const uneven = sentences(heatmapScene({ summary: makeSummary({ names: NAMES_WITH_PREDATOR, gains: [0, 0.05, 1], lengths: [15, 30, 240], seeds: 3, finished: 3, partial: 0 }), view: "shares" }).scene);
+  assert.ok(uneven.includes("killerGain is to scale and lengths are on a log scale: a cell reaches halfway to its neighbours"), "an uneven one says so, as it does in the other view");
+  const file = toSvgString(withHeading(scene));
+  wellFormed(file);
+  assert.ok(file.includes("<title>"));
+  // a cell that is not complete is hatched over its bands, and has the dashed outline
+  const under = underFor(scene, "0:15");
+  assert.ok(under.items.some((i) => i.t === "rect" && i.fill === "url(#heat-hatch)"));
+  assert.ok(under.items.some((i) => i.t === "rect" && i.dash));
+  const complete5 = heatmapScene({ summary: five, view: "shares" }).scene;
+  assert.ok(!underFor(complete5, "0:15").items.some((i) => i.fill === "url(#heat-hatch)"));
+});
+
+test("the predicted boundary is the same line over the view of every strategy's share as over the colours, since it is made from w and M", () => {
+  const colours = heatmapScene({ summary, metric: "tftShare", showBoundary: true });
+  const bands = heatmapScene({ summary, view: "shares", showBoundary: true });
+  assert.deepEqual(bands.boundary, colours.boundary);
+  assert.ok(bands.boundary.lines.length > 0);
+  assert.deepEqual(heatmapScene({ summary, view: "shares" }).boundary.lines, [], "and it is drawn only when asked");
+  // the text over the bands has the outline that keeps it readable over the line, as in the other view
+  const withLine = heatmapScene({ summary: five, view: "shares", showBoundary: true }).scene;
+  const labels = bandLabels(withLine, "0.5:60");
+  assert.ok(labels.length > 0 && labels.every((t) => t.halo), "an outline round each");
+  assert.ok(bandLabels(heatmapScene({ summary: five, view: "shares" }).scene, "0.5:60").every((t) => !t.halo));
+});
+
+test("a cell with no finished seed is the same grey, saying where it stands, in the view of every strategy's share", () => {
+  const s = makeSummary({ names: NAMES_WITH_PREDATOR, gains: [0, 1], lengths: [15, 240], skip: (g, l) => g === 1 && l === 15 });
+  const { scene } = heatmapScene({ summary: s, view: "shares" });
+  assert.equal(bandsOf(scene, "1:15").length, 0);
+  assert.equal(fillOf(scene, "1:15"), THEME.panel3);
+  assert.ok(textsOf(groupFor(scene, "1:15")).includes("not started"));
+  assert.match(groupFor(scene, "1:15").hit.label, /no seed has finished \(not started\)\.$/);
+  assert.equal(bandsOf(scene, "0:15").length, 5);
+});
+
+test("a strategy with no share has no band, and the bands of the others still fill the cell", () => {
+  const s = structuredClone(five);
+  const cell = s.cells.find((c) => c.killerGain === 0.5 && c.meanPartnership === 60);
+  const lost = cell.tailShares.ALLD.mean;
+  cell.tailShares.ALLD = { ...cell.tailShares.ALLD, mean: 0, lo: 0, hi: 0 };
+  cell.tailShares.TFT = { ...cell.tailShares.TFT, mean: cell.tailShares.TFT.mean + lost };
+  const { scene } = heatmapScene({ summary: s, view: "shares" });
+  const bands = bandsOf(scene, "0.5:60");
+  assert.deepEqual(bands.map((b) => b.fill), ["ALLC", "TFT", "BETRAYER", "PREDATOR"].map((n) => STRATEGY_COLORS[n]));
+  const box = underFor(scene, "0.5:60").items[0];
+  assert.ok(Math.abs(bands.reduce((sum, b) => sum + b.h, 0) - (box.h - 2 * FRAME)) < 1e-6);
+});
+
+test("the view of every strategy's share works for a sweep of any number of strategies, and for strategies it has no colour for", () => {
+  const three = makeSummary({ names: ["ALLD", "TFT", "PREDATOR"], seeds: 3, finished: 3, partial: 0 });
+  const { scene } = heatmapScene({ summary: three, view: "shares" });
+  assert.equal(bandsOf(scene, "0:15").length, 3);
+  assert.ok(sentences(scene).includes("neutral baseline, 0.33, the bands would be equal"));
+  const odd = structuredClone(five);
+  odd.sweep.strategies = [...odd.sweep.strategies.slice(0, 4), "WHATEVER"];
+  for (const c of odd.cells) {
+    c.tailShares.WHATEVER = c.tailShares.PREDATOR;
+    delete c.tailShares.PREDATOR;
+  }
+  const fallback = heatmapScene({ summary: odd, view: "shares" }).scene;
+  const colours = underFor(fallback, "0:15").items.filter((i) => i.t === "rect").slice(1, 6).map((i) => i.fill);
+  assert.equal(colours.length, 5);
+  assert.equal(new Set(colours).size, 5, "a strategy that has no colour of its own gets one that the others do not have");
 });

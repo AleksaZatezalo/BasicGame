@@ -22,13 +22,16 @@ const config = {
 
 // How each cell's TFT share moves: [start, change per generation].
 const TRACK = { "0|15": [0.25, -0.03], "1|15": [0.25, 0.0], "0|240": [0.25, 0.04], "1|240": [0.3, 0.02] };
-const tftCount = (cell, seed, g) => Math.max(0, Math.min(75, Math.round((TRACK[cell][0] + TRACK[cell][1] * g + 0.005 * seed) * POP)));
-const countsOf = (cell, seed, g) => {
-  const tft = tftCount(cell, seed, g);
-  const betrayer = 20;
+// `spread` is how much more TFT each seed has than the one before; with it, BETRAYER differs from seed to seed too, which it otherwise does not
+const tftCount = (cell, seed, g, spread = 0.005) => Math.max(0, Math.min(75, Math.round((TRACK[cell][0] + TRACK[cell][1] * g + spread * seed) * POP)));
+// TFT and BETRAYER as above; what is left is shared among the others, the last of them taking what a whole share each leaves over
+const countsOf = (cell, seed, g, names = NAMES, spread = undefined) => {
+  const tft = tftCount(cell, seed, g, spread);
+  const betrayer = 20 + (spread === undefined ? 0 : (seed * 3) % 7);
   const rest = POP - tft - betrayer;
-  const allc = Math.floor(rest / 2);
-  return [allc, rest - allc, tft, betrayer];
+  const others = names.filter((n) => n !== "TFT" && n !== "BETRAYER");
+  const each = Math.floor(rest / others.length);
+  return names.map((n) => (n === "TFT" ? tft : n === "BETRAYER" ? betrayer : n === others.at(-1) ? rest - each * (others.length - 1) : each));
 };
 
 // Rows of partnerships per generation, the same for every run: no BETRAYER ones give w = 50 / 60 and M = 200.
@@ -39,17 +42,17 @@ const PARTNERSHIPS = [
   { reason: "inactivity", betrayer: 1, n: 2, durSum: 100, exchSum: 6, massSum: 6 * 900, massN: 6 },
 ];
 
-function stats(cell, seed, g) {
-  const counts = countsOf(cell, seed, g);
-  return NAMES.map((name, k) => ({
+function stats(cell, seed, g, names = NAMES, spread = undefined) {
+  const counts = countsOf(cell, seed, g, names, spread);
+  return names.map((name, k) => ({
     count: counts[k],
     fitness: counts[k] ? 100 + 50 * k + seed : null,
     deaths: k === 0 ? 2 : 0,
     kills: k === 3 ? 4 : 0,
     betrayals: k === 3 ? 3 : 0,
-    giftsGiven: [20, 0, 50 + g, 10][k],
-    giftsRepaid: [5, 0, 30, 2][k],
-    ejects: [20, 0, 50, 10][k],
+    giftsGiven: [20, 0, 50 + g, 10, 0][k],
+    giftsRepaid: [5, 0, 30, 2, 0][k],
+    ejects: [20, 0, 50, 10, 0][k],
     foodIncome: counts[k] * 300,
     giftIncome: counts[k] * 100,
     killIncome: k === 3 ? 400 : 0,
@@ -57,9 +60,10 @@ function stats(cell, seed, g) {
 }
 
 // `finished` is how many seeds of each cell are done; `partial` is how many generations the next seed has stored.
-function build({ finished = { "0|15": 4, "1|15": 4, "0|240": 4, "1|240": 2 }, partial = { "1|240": 3 }, seeds = config.seeds } = {}) {
+function build({ finished = { "0|15": 4, "1|15": 4, "0|240": 4, "1|240": 2 }, partial = { "1|240": 3 }, seeds = config.seeds, names = NAMES, spread = undefined } = {}) {
   const store = new LabStore(":memory:");
-  const sweepId = store.createSweep({ name: "synthetic", preset: null, config: { ...config, seeds }, git: { commit: "c0ffee", dirty: false } });
+  const sweepConfig = { ...config, seeds, experiment: { ...config.experiment, strategies: names.map((name) => ({ name })) } };
+  const sweepId = store.createSweep({ name: "synthetic", preset: null, config: sweepConfig, git: { commit: "c0ffee", dirty: false } });
   const plan = [];
   for (const [cell, n] of Object.entries(finished)) {
     for (let seed = 1; seed <= seeds; seed++) plan.push({ cell, seed, upTo: seed <= n ? GENERATIONS : seed === n + 1 && partial[cell] ? partial[cell] : 0 });
@@ -75,7 +79,7 @@ function build({ finished = { "0|15": 4, "1|15": 4, "0|240": 4, "1|240": 2 }, pa
   const runs = new Map(store.pendingRuns(sweepId).map((r) => [`${r.killerGain}|${r.meanPartnership}|${r.seed}`, r.id]));
   for (const { cell, seed, upTo } of plan) {
     const id = runs.get(`${cell}|${seed}`);
-    for (let g = 0; g < upTo; g++) store.recordGeneration(id, g, { strategies: stats(cell, seed, g), partnerships: PARTNERSHIPS, separations: 7, ms: 1 }, [0]);
+    for (let g = 0; g < upTo; g++) store.recordGeneration(id, g, { strategies: stats(cell, seed, g, names, spread), partnerships: PARTNERSHIPS, separations: 7, ms: 1 }, [0]);
   }
   return { store, sweepId };
 }
@@ -114,6 +118,88 @@ test("reciprocity survival of a cell is the mean over its seeds of each seed's m
   }
   assert.ok(cellOf(summary, 0, 240).metrics.tftShare.mean > 0.25, "this cell's TFT grew");
   assert.ok(cellOf(summary, 0, 15).metrics.tftShare.mean < 0.25, "and this one's died back");
+});
+
+// ---- every strategy's share ---------------------------------------------------------------------------------------
+
+test("every strategy's share over the tail is in the summary, with the same interval as the metrics have: the mean over seeds of each seed's tail mean", () => {
+  const { store } = build();
+  const summary = sweepSummary(store, "synthetic", OPTIONS);
+  for (const cell of ["0|15", "1|15", "0|240"]) {
+    const [g, l] = cell.split("|").map(Number);
+    const c = cellOf(summary, g, l);
+    assert.deepEqual(Object.keys(c.tailShares), NAMES, "by name, in the order of the sweep's strategies");
+    NAMES.forEach((name, k) => {
+      const perSeed = [1, 2, 3, 4].map((seed) => mean([GENERATIONS - 2, GENERATIONS - 1].map((gen) => countsOf(cell, seed, gen)[k] / POP)));
+      const share = c.tailShares[name];
+      assert.ok(Math.abs(share.mean - mean(perSeed)) < 1e-12, `${cell} ${name}: ${share.mean} against ${mean(perSeed)}`);
+      assert.equal(share.n, 4);
+      assert.equal(share.kind, "range");
+      assert.deepEqual([share.lo, share.hi], [Math.min(...perSeed), Math.max(...perSeed)], `${cell} ${name}: four seeds, so their range`);
+    });
+    assert.ok(Math.abs(NAMES.reduce((sum, name) => sum + c.tailShares[name].mean, 0) - 1) < 1e-12, "the means add up to the whole population");
+    assert.deepEqual(c.tailShares.TFT, c.metrics.tftShare, "TFT's share is the metric of that name, the same numbers");
+    assert.deepEqual(c.tailShares.BETRAYER, c.metrics.betrayerShare);
+  }
+});
+
+test("a strategy's share has a bootstrap interval from five seeds on, and TFT's and BETRAYER's are the metrics' own, with the same generator", () => {
+  // seeds that differ enough for an interval to depend on which resamples were drawn, which they hardly do in the other fixtures
+  const spread = 0.037;
+  const { store } = build({ seeds: 6, finished: { "0|15": 6, "1|15": 6, "0|240": 6, "1|240": 6 }, partial: {}, spread });
+  const summary = sweepSummary(store, "synthetic", OPTIONS);
+  for (const [g, l] of [[0, 15], [1, 15], [0, 240], [1, 240]]) {
+    const c = cellOf(summary, g, l);
+    for (const name of NAMES) {
+      assert.equal(c.tailShares[name].kind, "bootstrap", `${g}|${l} ${name}`);
+      assert.equal(c.tailShares[name].n, 6);
+      assert.ok(c.tailShares[name].lo <= c.tailShares[name].mean && c.tailShares[name].mean <= c.tailShares[name].hi, name);
+    }
+    assert.ok(c.tailShares.TFT.hi > c.tailShares.TFT.lo && c.tailShares.BETRAYER.hi > c.tailShares.BETRAYER.lo, "the seeds differ, so there is an interval to compare");
+    assert.deepEqual(c.tailShares.TFT, c.metrics.tftShare, `${g}|${l}: even where a bootstrap makes the interval depend on the generator`);
+    assert.deepEqual(c.tailShares.BETRAYER, c.metrics.betrayerShare, `${g}|${l}`);
+  }
+  // each other strategy has a generator of its own, so no two of them are resampled in step
+  const c = cellOf(summary, 0, 240);
+  const perSeed = (k) => [1, 2, 3, 4, 5, 6].map((seed) => mean([GENERATIONS - 2, GENERATIONS - 1].map((gen) => countsOf("0|240", seed, gen, NAMES, spread)[k] / POP)));
+  for (const [k, name] of [[0, "ALLC"], [1, "ALLD"]]) {
+    const expected = bootstrapMean(perSeed(k), { resamples: OPTIONS.bootstrapResamples, confidence: EXPERIMENT.stats.confidence, minSeeds: LEAST, rng: rngFor(`${summary.sweep.configHash}|0|240|share|${name}`) });
+    assert.deepEqual(c.tailShares[name], expected, name);
+  }
+  assert.notDeepEqual([c.tailShares.ALLC.lo, c.tailShares.ALLC.hi], [c.tailShares.ALLD.lo, c.tailShares.ALLD.hi], "two strategies with their own numbers have their own intervals");
+});
+
+test("a cell with no finished seed has no shares, and a sweep made with five strategies has five", () => {
+  const { store } = build();
+  const summary = sweepSummary(store, "synthetic", OPTIONS);
+  assert.deepEqual(Object.values(cellOf(summary, 1, 240).tailShares).map((s) => s.n), [2, 2, 2, 2]);
+  const blank = build({ finished: { "0|15": 0, "1|15": 4, "0|240": 4, "1|240": 4 }, partial: {} });
+  const empty = cellOf(sweepSummary(blank.store, "synthetic", OPTIONS), 0, 15);
+  assert.deepEqual(Object.keys(empty.tailShares), NAMES);
+  assert.ok(Object.values(empty.tailShares).every((s) => s === null));
+
+  const five = ["ALLC", "ALLD", "TFT", "BETRAYER", "PREDATOR"];
+  const withFive = build({ names: five });
+  const s5 = sweepSummary(withFive.store, "synthetic", OPTIONS);
+  assert.equal(s5.baseline, 0.2);
+  const c = cellOf(s5, 0, 240);
+  assert.deepEqual(Object.keys(c.tailShares), five);
+  five.forEach((name, k) => {
+    const perSeed = [1, 2, 3, 4].map((seed) => mean([GENERATIONS - 2, GENERATIONS - 1].map((gen) => countsOf("0|240", seed, gen, five)[k] / POP)));
+    assert.ok(Math.abs(c.tailShares[name].mean - mean(perSeed)) < 1e-12, name);
+  });
+  assert.ok(Math.abs(five.reduce((sum, name) => sum + c.tailShares[name].mean, 0) - 1) < 1e-12);
+  assert.deepEqual(c.tailShares.TFT, c.metrics.tftShare);
+  assert.ok(c.tailShares.PREDATOR.mean > 0);
+});
+
+test("a sweep with no TFT has a null TFT metric and still has the shares of the strategies it has", () => {
+  const names = ["ALLC", "ALLD", "BETRAYER"];
+  const { store } = build({ names });
+  const c = cellOf(sweepSummary(store, "synthetic", OPTIONS), 0, 240);
+  assert.equal(c.metrics.tftShare, null);
+  assert.deepEqual(Object.keys(c.tailShares), names);
+  assert.ok(Math.abs(names.reduce((sum, name) => sum + c.tailShares[name].mean, 0) - 1) < 1e-12);
 });
 
 test("a cell with seeds still to finish says so, and its numbers come only from those that have", () => {

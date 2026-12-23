@@ -132,6 +132,11 @@ test("a sweep's summary is the aggregate module's, found by number or by name", 
     assert.ok(unfinished, "cells say how many seeds they have and that they are not complete");
     assert.equal(byId.data.cells[0].metrics.tftShare.n, 2);
     assert.equal(byId.data.cells[0].metrics.tftShare.kind, "range", "two seeds: the range of the seeds, which the page calls min-max");
+    const shares = byId.data.cells[0].tailShares;
+    assert.deepEqual(Object.keys(shares), ["ALLC", "ALLD", "TFT", "BETRAYER"], "every strategy's share, by name, in the order of the sweep's strategies");
+    assert.deepEqual(shares.TFT, byId.data.cells[0].metrics.tftShare, "TFT's is the metric of that name");
+    assert.ok(Math.abs(Object.values(shares).reduce((sum, x) => sum + x.mean, 0) - 1) < 1e-9, "and together they are the whole population");
+    assert.ok(Object.values(shares).every((x) => x.n === 2 && x.kind === "range"));
   });
 });
 
@@ -186,6 +191,7 @@ test("a sweep with nothing stored yet shows empty cells, not an error", async ()
     const r = await get("/api/lab/sweeps/demo");
     assert.equal(r.status, 200);
     assert.ok(r.data.cells.every((c) => c.seedsDone === 0 && c.metrics.tftShare === null && c.theory === null));
+    assert.ok(r.data.cells.every((c) => Object.keys(c.tailShares).length === 4 && Object.values(c.tailShares).every((x) => x === null)), "no share where there is no seed");
     assert.equal(r.data.progress.generationsDone, 0);
     assert.equal((await get("/api/lab/sweeps/demo/cell?killerGain=0&meanPartnership=15")).status, 200);
   }, { fileOptions: { finished: 0, partial: 0 } });

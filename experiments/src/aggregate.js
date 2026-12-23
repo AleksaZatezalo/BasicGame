@@ -108,44 +108,49 @@ export function progress(store, sweepId, { now = new Date(), live = EXPERIMENT.l
 
 // ---- the tail of each run ----------------------------------------------------------------------------
 
-// Per finished run: each metric averaged over the run's last `tail` generations.
+// Per finished run: each metric averaged over the run's last `tail` generations, and `shares`, the same for every strategy's share
+// of the population (in the order of the sweep's strategies).
 function tailRuns(store, sweep, tail) {
+  const K = sweep.strategies.length;
   const tft = sweep.strategies.indexOf("TFT");
   const betrayer = sweep.strategies.indexOf("BETRAYER");
   const minutes = sweep.generationSeconds / 60;
+  // a column of players for each strategy: k counts from 0 to the number of strategies of the sweep, and is never input
+  const counts = sweep.strategies.map((_, k) => `SUM(CASE WHEN s.strategy = ${k} THEN s.count ELSE 0 END) AS c${k}`).join(", ");
   const rows = store
     .prepare(
       `SELECT r.id AS run, r.killer_gain AS g, r.mean_partnership AS l, r.seed AS seed,
-              SUM(s.count) AS pop,
-              SUM(CASE WHEN s.strategy = ? THEN s.count ELSE 0 END) AS tft,
-              SUM(CASE WHEN s.strategy = ? THEN s.count ELSE 0 END) AS betrayer,
+              SUM(s.count) AS pop, ${counts},
               SUM(s.gifts_given) AS gifts, SUM(s.betrayals) AS betrayals,
               SUM(s.count * COALESCE(s.fitness, 0)) AS mass
        FROM strategy_stats s JOIN runs r ON r.id = s.run_id
        WHERE r.sweep_id = ? AND r.completed >= r.generations AND s.generation >= r.generations - ?
        GROUP BY r.id, s.generation ORDER BY r.id, s.generation`,
     )
-    .all(tft, betrayer, sweep.id, tail);
+    .all(sweep.id, tail);
   const runs = new Map();
   for (const row of rows) {
     const id = num(row.run);
     let r = runs.get(id);
-    if (!r) runs.set(id, (r = { run: id, killerGain: row.g, meanPartnership: row.l, seed: num(row.seed), n: 0, tftShare: 0, betrayerShare: 0, giftRate: 0, betrayalRate: 0, meanFitness: 0 }));
+    if (!r) runs.set(id, (r = { run: id, killerGain: row.g, meanPartnership: row.l, seed: num(row.seed), n: 0, shares: new Array(K).fill(0), giftRate: 0, betrayalRate: 0, meanFitness: 0 }));
     const pop = num(row.pop);
     r.n++;
-    r.tftShare += tft < 0 ? 0 : num(row.tft) / pop;
-    r.betrayerShare += betrayer < 0 ? 0 : num(row.betrayer) / pop;
+    for (let k = 0; k < K; k++) r.shares[k] += num(row[`c${k}`]) / pop;
     r.giftRate += num(row.gifts) / (pop * minutes);
     r.betrayalRate += num(row.betrayals) / (pop * minutes);
     r.meanFitness += num(row.mass) / pop;
   }
   for (const r of runs.values()) {
-    for (const key of Object.keys(METRICS)) r[key] /= r.n;
-    if (tft < 0) r.tftShare = null;
-    if (betrayer < 0) r.betrayerShare = null;
+    for (const key of ["giftRate", "betrayalRate", "meanFitness"]) r[key] /= r.n;
+    r.shares = r.shares.map((x) => x / r.n);
+    r.tftShare = tft < 0 ? null : r.shares[tft];
+    r.betrayerShare = betrayer < 0 ? null : r.shares[betrayer];
   }
   return [...runs.values()];
 }
+
+// The headline shares keep the generator they have always had, so that a strategy's share and the metric of the same name are the same numbers.
+const SHARE_GENERATORS = { TFT: "tftShare", BETRAYER: "betrayerShare" };
 
 // Per finished run (of a sweep, or of the given runs): the partnership rows, summed over all its generations, in the shape theory.js wants.
 function partnershipRows(store, sweepId, runIds = null) {
@@ -196,7 +201,8 @@ function theoryFor(sweep, killerGain, meanPartnership, perSeedRows, options) {
 
 /**
  * Every cell of a sweep: how many of its seeds are planned, started and finished, and, from the finished ones, each headline
- * metric (mean over seeds, with a bootstrap interval over seeds, or the range of the seeds where there are too few) and the theory's w, M and threshold.
+ * metric (mean over seeds, with a bootstrap interval over seeds, or the range of the seeds where there are too few), the share each strategy
+ * has over the tail in the same way (`tailShares`, by strategy name) and the theory's w, M and threshold.
  * Reciprocity survival is the `tftShare` metric: the mean TFT share over the last tailFraction of the generations.
  */
 export function sweepSummary(store, sweepRef, options = {}) {
@@ -228,6 +234,12 @@ export function sweepSummary(store, sweepRef, options = {}) {
         const values = seeds.map((r) => r[metric]).filter((v) => v !== null);
         metrics[metric] = bootstrapMean(values, { resamples: opts.bootstrapResamples, confidence: opts.confidence, minSeeds: opts.minBootstrapSeeds, rng: rngFor(`${cellKey(sweep, killerGain, meanPartnership)}|${metric}`) });
       }
+      // every strategy's share of the population over the tail, with the same kind of interval: this is what the grid of strategy shares shows
+      const tailShares = {};
+      sweep.strategies.forEach((name, k) => {
+        const values = seeds.map((r) => r.shares[k]);
+        tailShares[name] = bootstrapMean(values, { resamples: opts.bootstrapResamples, confidence: opts.confidence, minSeeds: opts.minBootstrapSeeds, rng: rngFor(`${cellKey(sweep, killerGain, meanPartnership)}|${SHARE_GENERATORS[name] ?? `share|${name}`}`) });
+      });
       const rows = seeds.map((r) => partnerships.get(r.run) ?? []);
       cells.push({
         killerGain,
@@ -239,6 +251,7 @@ export function sweepSummary(store, sweepRef, options = {}) {
         generationsPlanned: c ? num(c.total) : 0,
         complete: c ? num(c.done) === num(c.planned) && num(c.planned) > 0 : false,
         metrics,
+        tailShares,
         theory: seeds.length > 0 ? theoryFor(sweep, killerGain, meanPartnership, rows, opts) : null,
       });
     }

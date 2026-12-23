@@ -10,7 +10,7 @@ import RunPanel from '../components/lab/RunPanel.jsx';
 import { ProgressPanel, SweepPicker } from '../components/lab/SweepBar.jsx';
 import { useRefreshToken, useRemote, useRunner, useSweepList } from '../components/lab/hooks.js';
 import { useDocumentTitle } from '../hooks.js';
-import { chooseMetric, closeCell, existingCells, labSearch, openCell, pickSweep, readLabState, sweepRef } from '../lab/model.js';
+import { METRIC_VIEW, SHARES_VIEW, chooseMetric, closeCell, existingCells, labSearch, openCell, pickSweep, readLabState, sweepRef } from '../lab/model.js';
 import { followRunner, isActive } from '../lab/runner.js';
 
 const LETTERS = 'ABCDEFGH';
@@ -45,7 +45,7 @@ function SweepView({ sweep, list, state, go }) {
 
   const metric = chooseMetric(data, state.metric);
   const opened = useMemo(() => (data ? existingCells(data, state.cells) : []), [data, state.cells]);
-  const change = useCallback((patch) => go({ sweep: ref, metric, cells: opened, boundary: state.boundary, ...patch }), [go, ref, metric, opened, state.boundary]);
+  const change = useCallback((patch) => go({ sweep: ref, metric, view: state.view, cells: opened, boundary: state.boundary, ...patch }), [go, ref, metric, state.view, opened, state.boundary]);
   const onOpen = useCallback((key) => change({ cells: openCell(opened, key) }), [change, opened]);
 
   return (
@@ -62,8 +62,22 @@ function SweepView({ sweep, list, state, go }) {
       {data ? (
         <>
           <section className="card lab-grid" aria-label="The grid">
-            <div className="lab-controls">
-              <div className="lab-metrics" role="group" aria-label="What the colour shows">
+            <div className={`lab-controls${state.view === METRIC_VIEW ? ' lab-controls-tight' : ''}`}>
+              <div className="lab-metrics" role="group" aria-label="What the grid shows">
+                <span className="lab-controls-label">Show</span>
+                <button type="button" className="btn btn-small" aria-pressed={state.view === METRIC_VIEW} onClick={() => change({ view: METRIC_VIEW })}>
+                  One measure, in colour
+                </button>
+                <button type="button" className="btn btn-small" aria-pressed={state.view === SHARES_VIEW} onClick={() => change({ view: SHARES_VIEW })}>
+                  Every strategy&apos;s share
+                </button>
+              </div>
+              <button type="button" className="btn btn-small" aria-pressed={state.boundary} onClick={() => change({ boundary: !state.boundary })}>
+                Predicted boundary
+              </button>
+            </div>
+            {state.view === METRIC_VIEW ? (
+              <div className="lab-metrics lab-colour" role="group" aria-label="What the colour shows">
                 <span className="lab-controls-label">Colour shows</span>
                 {Object.entries(data.metrics).map(([id, info]) => (
                   <button key={id} type="button" className="btn btn-small" aria-pressed={id === metric} onClick={() => change({ metric: id })}>
@@ -71,11 +85,8 @@ function SweepView({ sweep, list, state, go }) {
                   </button>
                 ))}
               </div>
-              <button type="button" className="btn btn-small" aria-pressed={state.boundary} onClick={() => change({ boundary: !state.boundary })}>
-                Predicted boundary
-              </button>
-            </div>
-            <HeatmapFigure summary={data} metric={metric} showBoundary={state.boundary} opened={opened} onOpen={onOpen} busy={summary.busy} />
+            ) : null}
+            <HeatmapFigure summary={data} metric={metric} view={state.view} showBoundary={state.boundary} opened={opened} onOpen={onOpen} busy={summary.busy} />
             <p className="muted small">
               Click a cell to open it below. Open a second one to see the two side by side; unpin one to close it.
               {summary.busy ? ' Updating…' : ''}
@@ -136,7 +147,7 @@ export default function LabPage() {
       <div className="page-head">
         <h1>Lab</h1>
         <p className="lead">
-          An experiment on the evolution of reciprocity. Each cell of the grid is one setting of two controls: how much a killer gains from what it eats, and how long a partnership lasts. Strategies compete in a population for many generations, over many seeds, and the colour is what was measured.
+          An experiment on the evolution of reciprocity. Each cell of the grid is one setting of two controls: how much a killer gains from what it eats, and how long a partnership lasts. Strategies compete in a population for many generations, over many seeds, and each cell shows what was measured there.
         </p>
       </div>
 
@@ -146,7 +157,7 @@ export default function LabPage() {
           sweeps={available ?? []}
           selected={sweep}
           expandedByDefault={nothingYet}
-          onStarted={(name) => go({ sweep: name, metric: state.metric, cells: [], boundary: state.boundary })}
+          onStarted={(name) => go({ sweep: name, metric: state.metric, view: state.view, cells: [], boundary: state.boundary })}
         />
       ) : null}
 
@@ -160,7 +171,7 @@ export default function LabPage() {
       {available && available.length > 0 ? (
         <>
           <div className="lab-toolbar">
-            <SweepPicker sweeps={available} selected={sweep} missing={state.sweep} onPick={(ref) => go({ sweep: ref, metric: state.metric, cells: [], boundary: state.boundary })} />
+            <SweepPicker sweeps={available} selected={sweep} missing={state.sweep} onPick={(ref) => go({ sweep: ref, metric: state.metric, view: state.view, cells: [], boundary: state.boundary })} />
           </div>
           {sweep ? (
             <SweepView key={sweep.id} sweep={sweep} list={list} state={state} go={go} />

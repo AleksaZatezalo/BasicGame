@@ -51,25 +51,30 @@ export const findCell = (summary, key) => summary.cells.find((c) => keyOf(c) ===
 
 // ---- the address --------------------------------------------------------------------------------------
 // What is on the page lives in the address, so a view can be shared and the back button leaves the page:
-//   ?sweep=<name or number>&metric=<id>&cells=<gain>:<length>,<gain>:<length>&boundary=1
+//   ?sweep=<name or number>&metric=<id>&view=shares&cells=<gain>:<length>,<gain>:<length>&boundary=1
+// The page opens on the TFT share (no metric in the address), as one metric in colour. `view=shares` is the other view: every strategy's share.
 
 export const DEFAULT_METRIC = "tftShare";
+export const METRIC_VIEW = "metric";
+export const SHARES_VIEW = "shares";
 
 /** The page's state from the address's query (anything that can `get` a parameter). Nothing is checked against a sweep yet. */
 export function readLabState(params) {
   return {
     sweep: params.get("sweep") || null,
     metric: params.get("metric") || null,
+    view: params.get("view") === SHARES_VIEW ? SHARES_VIEW : METRIC_VIEW,
     cells: decodeOpen(params.get("cells")),
     boundary: params.get("boundary") === "1",
   };
 }
 
 /** The query for a state, as text: with the colons and commas of the cells left as they are, since they read better and are allowed. */
-export function labSearch({ sweep, metric, cells = [], boundary = false }) {
+export function labSearch({ sweep, metric, view = METRIC_VIEW, cells = [], boundary = false }) {
   const parts = [];
   if (sweep !== null && sweep !== undefined && sweep !== "") parts.push(`sweep=${encodeURIComponent(sweep)}`);
   if (metric && metric !== DEFAULT_METRIC) parts.push(`metric=${encodeURIComponent(metric)}`);
+  if (view === SHARES_VIEW) parts.push(`view=${SHARES_VIEW}`);
   if (cells.length) parts.push(`cells=${encodeOpen(cells)}`);
   if (boundary) parts.push("boundary=1");
   return parts.length ? `?${parts.join("&")}` : "";
@@ -196,6 +201,21 @@ export function describeCell(summary, cell, metric) {
   return `${where}: ${info.label} ${formatMetric(info, value.mean)}${interval}, from ${seeds}${status}${margin === null ? "" : `. w minus its threshold ${formatSigned(margin)}`}.`;
 }
 
+/** The cell's share of each strategy ({ mean, lo, hi, n, kind } or null), in the order of the sweep's strategies. */
+export const cellShares = (summary, cell) => summary.sweep.strategies.map((name) => ({ name, share: cell.tailShares?.[name] ?? null }));
+
+/** A sentence for a cell in the view of every strategy's share: each share, and what its bands cannot say, for anyone who cannot see them. */
+export function describeShares(summary, cell) {
+  const where = `Killer gain ${cell.killerGain}, partnerships last ${formatSeconds(cell.meanPartnership)}`;
+  const seeds = seedsText(cell);
+  const shares = cellShares(summary, cell);
+  if (shares.every((s) => s.share === null)) return `${where}: no seed has finished (${seeds}).`;
+  const list = shares.map(({ name, share }) => `${name} ${share === null ? "\u2013" : formatValue(share.mean, 3)}`).join(", ");
+  const status = cellStatus(cell) === "complete" ? "" : ", not complete";
+  const margin = cellMargin(cell);
+  return `${where}: share of the population, ${list}, from ${seeds}${status}${margin === null ? "" : `. w minus its threshold ${formatSigned(margin)}`}.`;
+}
+
 /** What a cell's charts are made from: how many of its seeds have finished, are still running, and have not started. */
 export function describeSeeds(detail) {
   const seeds = detail.seeds ?? [];
@@ -274,6 +294,7 @@ const withInterval = (key, label = key, digits) => [{ key, label, digits }, { ke
  */
 export function heatmapTable(summary, only = null) {
   const metrics = only ? [only] : Object.keys(summary.metrics);
+  const strategies = only ? [] : summary.sweep.strategies; // the full export has every strategy's share too
   const digitsOf = (m) => (summary.metrics[m]?.scale ? 3 : null);
   const columns = [
     { key: "killerGain", label: "killerGain", digits: "raw" },
@@ -282,6 +303,7 @@ export function heatmapTable(summary, only = null) {
     { key: "seedsPlanned", label: "seedsPlanned", digits: "raw" },
     { key: "interval", label: "interval" },
     ...metrics.flatMap((m) => withInterval(m, m, digitsOf(m))),
+    ...strategies.flatMap((n) => withInterval(`share${n}`, `share${n}`, 3)),
     ...withInterval("w", "w", 3),
     { key: "threshold", label: "threshold", digits: 3 },
     ...withInterval("margin", "margin", 3),
@@ -293,8 +315,9 @@ export function heatmapTable(summary, only = null) {
     meanPartnershipSeconds: c.meanPartnership === NEVER ? Infinity : c.meanPartnership,
     seedsDone: c.seedsDone,
     seedsPlanned: c.seedsPlanned,
-    interval: intervalCell([...metrics.map((m) => c.metrics[m]), c.theory?.w, c.theory?.margin], summary.stats),
+    interval: intervalCell([...metrics.map((m) => c.metrics[m]), ...strategies.map((n) => c.tailShares?.[n]), c.theory?.w, c.theory?.margin], summary.stats),
     ...Object.assign({}, ...metrics.map((m) => part(m, c.metrics[m]))),
+    ...Object.assign({}, ...strategies.map((n) => part(`share${n}`, c.tailShares?.[n]))),
     ...part("w", c.theory?.w),
     ...part("margin", c.theory?.margin),
     partnerMass: c.theory?.partnerMass ?? null,
@@ -304,6 +327,28 @@ export function heatmapTable(summary, only = null) {
   return { columns, rows };
 }
 export const heatmapCsv = (summary) => tableCsv(heatmapTable(summary));
+
+/** The grid in the view of every strategy's share: each cell with the share of each strategy and its interval. */
+export function sharesGridTable(summary) {
+  const strategies = summary.sweep.strategies;
+  const columns = [
+    { key: "killerGain", label: "killerGain", digits: "raw" },
+    { key: "meanPartnershipSeconds", label: "meanPartnershipSeconds", digits: "raw" },
+    { key: "seedsDone", label: "seedsFinished", digits: "raw" },
+    { key: "seedsPlanned", label: "seedsPlanned", digits: "raw" },
+    { key: "interval", label: "interval" },
+    ...strategies.flatMap((n) => withInterval(`share${n}`, `share${n}`, 3)),
+  ];
+  const rows = summary.cells.map((c) => ({
+    killerGain: c.killerGain,
+    meanPartnershipSeconds: c.meanPartnership === NEVER ? Infinity : c.meanPartnership,
+    seedsDone: c.seedsDone,
+    seedsPlanned: c.seedsPlanned,
+    interval: intervalCell(strategies.map((n) => c.tailShares?.[n]), summary.stats),
+    ...Object.assign({}, ...strategies.map((n) => part(`share${n}`, c.tailShares?.[n]))),
+  }));
+  return { columns, rows };
+}
 
 /** The shares chart's data: for each generation and strategy the mean, its interval, the seeds it is from, and each seed's own value. */
 export function sharesTable(detail) {

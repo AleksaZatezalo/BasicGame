@@ -1965,6 +1965,12 @@ select:focus {
   align-items: center;
   gap: 8px;
 }
+.lab-controls-tight {
+  margin-bottom: 10px;
+}
+.lab-colour {
+  margin-bottom: 14px;
+}
 .lab-controls-label {
   font-size: 13px;
   font-weight: 550;

@@ -1,11 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  DEFAULT_METRIC,
   chooseMetric,
   closeCell,
   decodeOpen,
   describeCell,
   describeSeeds,
+  describeShares,
+  cellShares,
   encodeOpen,
   endingsCsv,
   existingCells,
@@ -39,13 +42,14 @@ import {
   cellValue,
   seedsText,
   sharesCsv,
+  sharesGridTable,
   sharesTable,
   sweepRef,
   tableCsv,
   theoryRows,
 } from "../src/lab/model.js";
 import { CONCLUSION_WORDS } from "./xml.js";
-import { makeDetail, makeSummary } from "./fixture.js";
+import { NAMES_WITH_PREDATOR, makeDetail, makeSummary } from "./fixture.js";
 
 // A CSV read back, as a spreadsheet would: rows of fields, with quotes undone.
 function parseCsv(text) {
@@ -227,6 +231,67 @@ test("the heatmap's CSV has every cell with every metric, its interval and the t
   assert.ok(oneMetric.rows.every((r) => r.interval === "min-max"));
 });
 
+test("the heatmap's CSV has the share of every strategy with its interval, for as many strategies as the sweep has", () => {
+  const rows = table(heatmapCsv(summary));
+  summary.cells.forEach((cell, i) => {
+    for (const name of summary.sweep.strategies) {
+      assert.equal(Number(rows[i][`share${name}`]), cell.tailShares[name].mean, `${name}: every digit`);
+      assert.equal(Number(rows[i][`share${name}Lo`]), cell.tailShares[name].lo);
+      assert.equal(Number(rows[i][`share${name}Hi`]), cell.tailShares[name].hi);
+    }
+    assert.equal(Number(rows[i].shareTFT), Number(rows[i].tftShare), "TFT's is the metric of that name, the same number twice");
+  });
+  assert.deepEqual(Object.keys(rows[0]).filter((k) => k.startsWith("share") && !k.endsWith("Lo") && !k.endsWith("Hi")), ["shareALLC", "shareALLD", "shareTFT", "shareBETRAYER"]);
+  const five = makeSummary({ names: NAMES_WITH_PREDATOR });
+  const fiveRows = table(heatmapCsv(five));
+  assert.ok(["sharePREDATOR", "sharePREDATORLo", "sharePREDATORHi"].every((k) => k in fiveRows[0]));
+  assert.ok(Math.abs(five.sweep.strategies.reduce((sum, n) => sum + Number(fiveRows[0][`share${n}`]), 0) - 1) < 1e-9, "the shares of a cell add up to the whole population");
+  // a cell with no seed finished has empty fields, as its metrics have
+  const blank = table(heatmapCsv(makeSummary({ gains: [0, 1], lengths: [15, 240], skip: (g, l) => g === 1 && l === 15 })));
+  assert.equal(blank.find((r) => r.killerGain === "1" && r.meanPartnershipSeconds === "15").shareALLC, "");
+});
+
+test("the table under the grid of every strategy's share has each cell's share of each strategy with its interval, and the kind of interval it is", () => {
+  const t = sharesGridTable(summary);
+  assert.deepEqual(t.columns.map((c) => c.key), [
+    "killerGain", "meanPartnershipSeconds", "seedsDone", "seedsPlanned", "interval",
+    ...summary.sweep.strategies.flatMap((n) => [`share${n}`, `share${n}Lo`, `share${n}Hi`]),
+  ]);
+  assert.equal(t.rows.length, 9);
+  assert.ok(t.columns.every((c) => typeof c.key === "string" && typeof c.label === "string"));
+  summary.cells.forEach((cell, i) => {
+    assert.equal(t.rows[i].shareTFT, cell.tailShares.TFT.mean);
+    assert.equal(t.rows[i].shareALLDLo, cell.tailShares.ALLD.lo);
+    assert.equal(t.rows[i].interval, "min-max", "three seeds give their range");
+  });
+  assert.ok(sharesGridTable(six).rows.every((r) => r.interval === "95% bootstrap interval"));
+  assert.ok(sharesGridTable(makeSummary({ seeds: 1, finished: 1, partial: 0 })).rows.every((r) => r.interval === null), "one seed has no interval to name");
+  // the shares of a cell are from the same seeds and so have the same kind; if they ever did not, the row says that, in this table and in the CSV
+  const odd = structuredClone(summary);
+  odd.cells[0].tailShares.ALLD = { ...odd.cells[0].tailShares.ALLD, n: 6, kind: "bootstrap" };
+  assert.deepEqual(sharesGridTable(odd).rows.map((r) => r.interval).slice(0, 2), ["mixed", "min-max"]);
+  assert.deepEqual(heatmapTable(odd).rows.map((r) => r.interval).slice(0, 2), ["mixed", "min-max"]);
+  // the table is what its CSV would say: the columns of the full CSV that are about the shares are the same numbers
+  const csv = table(heatmapCsv(summary));
+  summary.cells.forEach((_, i) => {
+    for (const n of summary.sweep.strategies) assert.equal(formatCell(t.rows[i][`share${n}`], { digits: 3 }), formatCell(Number(csv[i][`share${n}`]), { digits: 3 }));
+  });
+});
+
+test("a cell's shares are listed in the order of the sweep's strategies, and described for someone who cannot see the bands", () => {
+  const cell = findCell(summary, "0.5:60");
+  assert.deepEqual(cellShares(summary, cell).map((s) => s.name), ["ALLC", "ALLD", "TFT", "BETRAYER"]);
+  assert.ok(cellShares(summary, cell).every((s) => s.share === cell.tailShares[s.name]));
+  assert.equal(
+    describeShares(summary, cell),
+    `Killer gain 0.5, partnerships last 60 s: share of the population, ${summary.sweep.strategies.map((n) => `${n} ${cell.tailShares[n].mean.toFixed(3)}`).join(", ")}, from 3 of 4 seeds, not complete. w minus its threshold \u2212${(-cell.theory.margin.value).toFixed(3)}.`,
+  );
+  assert.equal(describeShares(summary, { ...cell, tailShares: undefined, seedsDone: 0, seedsStarted: 0 }), "Killer gain 0.5, partnerships last 60 s: no seed has finished (not started).");
+  assert.ok(cellShares(summary, { ...cell, tailShares: undefined }).every((s) => s.share === null), "a cell from an older server has no shares, and the view says so rather than failing");
+  const noTheory = { ...cell, theory: null };
+  assert.ok(!/w minus its threshold/.test(describeShares(summary, noTheory)), "no margin to report");
+});
+
 test("a cell with nothing to report has empty fields, not zeros, and a length that never ends is the word", () => {
   const s = makeSummary({ lengths: [15, Infinity], gains: [0, 1], skip: (g, l) => g === 1 && l === 15 });
   const rows = table(heatmapCsv(s));
@@ -289,8 +354,10 @@ test("file names are lowercase letters, digits and hyphens", () => {
 
 test("the state of the page is read from the address, and what it cannot use is left out", () => {
   const read = (q) => readLabState(new URLSearchParams(q));
-  assert.deepEqual(read(""), { sweep: null, metric: null, cells: [], boundary: false });
-  assert.deepEqual(read("sweep=pilot&metric=giftRate&cells=0.5:60,1:never&boundary=1"), { sweep: "pilot", metric: "giftRate", cells: ["0.5:60", "1:never"], boundary: true });
+  assert.deepEqual(read(""), { sweep: null, metric: null, view: "metric", cells: [], boundary: false });
+  assert.deepEqual(read("sweep=pilot&metric=giftRate&cells=0.5:60,1:never&boundary=1"), { sweep: "pilot", metric: "giftRate", view: "metric", cells: ["0.5:60", "1:never"], boundary: true });
+  assert.deepEqual(read("sweep=pilot&view=shares&cells=0:15"), { sweep: "pilot", metric: null, view: "shares", cells: ["0:15"], boundary: false });
+  for (const odd of ["view=", "view=metric", "view=Shares", "view=every", "view=shares2"]) assert.equal(read(odd).view, "metric", `${odd}: only the exact word asks for the other view`);
   assert.deepEqual(read("cells=junk,0:15&boundary=yes").cells, ["0:15"]);
   assert.equal(read("boundary=yes").boundary, false, "the boundary is on only for 1");
   assert.equal(read("sweep=").sweep, null);
@@ -299,13 +366,31 @@ test("the state of the page is read from the address, and what it cannot use is 
 
 test("the address is made from a state, leaving out what is the default, and reads back the same", () => {
   assert.equal(labSearch({ sweep: null, metric: "tftShare", cells: [], boundary: false }), "");
+  assert.equal(labSearch({ sweep: null, metric: null, view: "metric" }), "", "the default view is not written");
+  assert.equal(labSearch({ sweep: "pilot", metric: "tftShare", view: "shares", cells: ["0:15"], boundary: true }), "?sweep=pilot&view=shares&cells=0:15&boundary=1");
   assert.equal(labSearch({ sweep: "pilot", metric: "tftShare" }), "?sweep=pilot");
   assert.equal(labSearch({ sweep: "pilot", metric: "giftRate", cells: ["0.5:60", "1:never"], boundary: true }), "?sweep=pilot&metric=giftRate&cells=0.5:60,1:never&boundary=1");
   assert.equal(labSearch({ sweep: "a b&c", metric: "tftShare" }), "?sweep=a%20b%26c", "a name is escaped");
-  const state = { sweep: "my sweep&1", metric: "betrayalRate", cells: ["0:15", "1:never"], boundary: true };
+  const state = { sweep: "my sweep&1", metric: "betrayalRate", view: "metric", cells: ["0:15", "1:never"], boundary: true };
   const back = readLabState(new URLSearchParams(labSearch(state)));
   assert.deepEqual(back, state);
+  const shares = { sweep: "pilot", metric: "giftRate", view: "shares", cells: ["0:15"], boundary: false };
+  assert.deepEqual(readLabState(new URLSearchParams(labSearch(shares))), shares, "the view of every strategy's share reads back too");
   assert.equal(labSearch({ sweep: 0, metric: "tftShare" }), "?sweep=0", "a sweep number is not dropped for being 0");
+});
+
+test("the lab opens on the TFT share, as colour, whatever the sweep: nothing in the address asks for anything else", () => {
+  const state = readLabState(new URLSearchParams(""));
+  assert.equal(state.view, "metric");
+  assert.equal(chooseMetric(summary, state.metric), "tftShare");
+  assert.equal(DEFAULT_METRIC, "tftShare");
+  assert.deepEqual(Object.keys(summary.metrics)[0], "tftShare", "and it is the first of the metrics, so the first of the buttons");
+  // a page that was opened from the nav link, or from the address with a sweep only, is on it
+  assert.equal(chooseMetric(summary, readLabState(new URLSearchParams("sweep=demo")).metric), "tftShare");
+  // and one asked for what the sweep has not got is too, rather than on nothing
+  assert.equal(chooseMetric(summary, "nonsense"), "tftShare");
+  const without = { ...summary, metrics: { giftRate: summary.metrics.giftRate, meanFitness: summary.metrics.meanFitness } };
+  assert.equal(chooseMetric(without, null), "giftRate", "only a sweep that has no TFT share opens on something else");
 });
 
 test("a sweep is asked for by name or number, or by nothing, which is the newest", () => {
