@@ -21,10 +21,12 @@ test("with no command, or help, it says what it can do and what the presets are"
   for (const args of [[], ["help"]]) {
     const r = await exec(args);
     assert.equal(r.code, 0);
-    assert.match(r.stdout, /sweep\s+--preset smoke\|pilot\|full/);
+    assert.match(r.stdout, /sweep\s+--preset smoke\|pilot\|full\|longterm /);
+    assert.deepEqual(Object.keys(EXPERIMENT.sweep.presets), ["smoke", "pilot", "full", "longterm"], "the line above is the config's presets, in order");
     assert.match(r.stdout, /smoke \(corners, 2 seeds, 5 generations\)/);
     assert.match(r.stdout, /full \(grid, 30 seeds, 200 generations\)/);
     assert.match(r.stdout, /pilot \(killerGain \[0, 0\.05, 1\] x meanPartnershipSeconds \[15, 240\], 10 seeds, 100 generations\)/);
+    assert.match(r.stdout, /longterm \(killerGain \[0, 1\] x meanPartnershipSeconds \[2400\], 10 seeds, 100 generations\)/);
     assert.doesNotMatch(r.stdout, /\[object Object\]/);
   }
   const unknown = await exec(["dance"]);

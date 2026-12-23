@@ -32,7 +32,7 @@ function dump(store) {
 
 // ---- the plan --------------------------------------------------------------------------------------
 
-test("the presets are the three the experiment names", () => {
+test("the presets are the four the experiment names", () => {
   const smoke = planSweep({ preset: "smoke" });
   assert.deepEqual(smoke.config.axes, { killerGain: [0, 1], meanPartnershipSeconds: [15, 240] }, "2 x 2: the first and last value of each axis");
   assert.deepEqual([smoke.config.seeds, smoke.config.generations, smoke.runs.length], [2, 5, 2 * 2 * 2]);
@@ -46,7 +46,13 @@ test("the presets are the three the experiment names", () => {
   const full = planSweep({ preset: "full" });
   assert.deepEqual(full.config.axes, { killerGain: [0, 0.25, 0.5, 0.75, 1], meanPartnershipSeconds: [15, 30, 60, 120, 240] });
   assert.deepEqual([full.config.seeds, full.config.generations, full.runs.length], [30, 200, 5 * 5 * 30]);
-  for (const plan of [smoke, pilot, full]) assert.equal(plan.config.experiment.population, 100);
+  const longterm = planSweep({ preset: "longterm" });
+  assert.deepEqual(longterm.config.axes, { killerGain: [0, 1], meanPartnershipSeconds: [2400] }, "2 x 1: no reward for a kill and the full reward, with long partnerships");
+  assert.deepEqual([longterm.config.seeds, longterm.config.generations, longterm.runs.length], [10, 100, 2 * 10]);
+  assert.equal(longterm.runs.reduce((all, r) => all + r.generations, 0), 2000, "2 cells x 10 seeds x 100 generations");
+  assert.deepEqual([...new Set(longterm.runs.map((r) => `${r.killerGain}|${r.meanPartnership}`))].sort(), ["0|2400", "1|2400"]);
+  assert.ok(longterm.runs.every((r) => r.config.engine.meanPartnershipSeconds === 2400 && [0, 1].includes(r.config.engine.killerGain)), "the engine gets the control as it is written");
+  for (const plan of [smoke, pilot, full, longterm]) assert.equal(plan.config.experiment.population, 100);
 });
 
 test("every cell has the same seeds, 1 to the number asked for, and each run has its own copy of the full config", () => {

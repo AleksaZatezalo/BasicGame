@@ -22,7 +22,7 @@ npm run lab -- bench                    # time a few generations and estimate ho
 npm start                               # then open http://localhost:3737/lab
 ```
 
-`--preset pilot` (*g* in 0, 0.05 and 1 against *L* of 15 and 240 seconds: 6 cells, 10 seeds, 100 generations) and `--preset full` (5 × 5 cells, 30 seeds, 200 generations) are the real ones. Stop a sweep with Ctrl-C and run the same command again to take it up where it stopped. The results are kept in `data/lab.db`, a file of their own (`LAB_DB_PATH` or `--db` to put it elsewhere), and the server reads the same file for the `/lab` page.
+`--preset pilot` (*g* in 0, 0.05 and 1 against *L* of 15 and 240 seconds: 6 cells, 10 seeds, 100 generations) and `--preset full` (5 × 5 cells, 30 seeds, 200 generations) are the real ones. `--preset longterm` is a smaller sweep for partnerships much longer than the grid's: *g* = 0 (a kill gains nothing) and *g* = 1 (the plain game), each with *L* = 2,400 seconds, with the pilot's seeds and generations (2 cells, 2,000 generations). Stop a sweep with Ctrl-C and run the same command again to take it up where it stopped. The results are kept in `data/lab.db`, a file of their own (`LAB_DB_PATH` or `--db` to put it elsewhere), and the server reads the same file for the `/lab` page.
 
 | Part of the model | Where it is |
 |---|---|
@@ -159,6 +159,8 @@ The world is the game's engine, unchanged: see [the rules](rules.md) and [the st
 - **`meanPartnershipSeconds` *L*.** Each player has its own clock. The wait to its next separation is exponential with mean *L*, drawn in continuous time and taken at the first tick at or after it. At a separation the whole player is moved to a free random place (the best of 12 candidates, the one farthest from every other cell), given a new public id, and keeps its mass, its pellets in flight and the engine's record of who threw what, so a separation cannot launder a gift. Strategies are not told: they see that the ids around them have changed. Separation has a random stream of its own, so switching it on does not change where food grows. `Infinity` turns it off.
 
 Because the clocks are independent, a pair is separated at twice the rate of one player, and **the mean time to a pair's first separation is *L* / 2, not *L***. The dashboard draws both numbers.
+
+The longest *L* on the grid, 240 s, is shorter than a generation (300 s). The `longterm` preset's *L* = 2,400 s, ten times that, is not: a pair's first separation is 1,200 s away on average, four generations, and the chance that a pair that exists for a whole generation is separated at least once in it is 1 − e^(−2 · 300 / 2400), about 22%. Partnerships still end by betrayal, a kill by a third party, inactivity and the end of the generation, as at any other *L*.
 
 #### 7.3 Gifts
 
@@ -339,6 +341,10 @@ Every number below is in `shared/config.js`. Changing one starts a new configura
 | `EXPERIMENT.sweep.presets.full.axes` | "grid" | every value of each axis |
 | `EXPERIMENT.sweep.presets.full.seeds` | 30 | seeds per cell |
 | `EXPERIMENT.sweep.presets.full.generations` | 200 | generations per run |
+| `EXPERIMENT.sweep.presets.longterm.axes.killerGain` | [0, 1] | a kill that gains nothing, and the plain game |
+| `EXPERIMENT.sweep.presets.longterm.axes.meanPartnershipSeconds` | [2400] | ten times the grid's longest *L*, so a pair's first separation is 1,200 s away on average, four generations |
+| `EXPERIMENT.sweep.presets.longterm.seeds` | 10 | seeds per cell, as the pilot's |
+| `EXPERIMENT.sweep.presets.longterm.generations` | 100 | generations per run, as the pilot's |
 | `EXPERIMENT.stats.tailFraction` | 0.25 | reciprocity survival is the mean over this last fraction of the generations |
 | `EXPERIMENT.stats.bootstrapResamples` | 2000 | resamples of the seeds for each interval |
 | `EXPERIMENT.stats.bandResamples` | 500 | the same, for the many bands of the cell view |

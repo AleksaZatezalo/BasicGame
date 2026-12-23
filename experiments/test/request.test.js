@@ -59,6 +59,9 @@ test("anything the request says replaces what the preset would give", () => {
   const pilot = parse({ preset: "pilot" });
   assert.deepEqual([pilot.cells, pilot.runs, pilot.totalGenerations], [6, 60, 6000]);
   assert.deepEqual(pilot.axes, { killerGain: [0, 0.05, 1], meanPartnershipSeconds: [15, 240] });
+  const long = parse({ preset: "longterm" });
+  assert.deepEqual([long.cells, long.runs, long.totalGenerations], [2, 20, 2000]);
+  assert.deepEqual(long.axes, { killerGain: [0, 1], meanPartnershipSeconds: [2400] });
   const own = parse({ preset: "smoke", axes: { killerGain: [0.5] } });
   assert.deepEqual(own.axes, { killerGain: [0.5], meanPartnershipSeconds: EXPERIMENT.sweep.grid.meanPartnershipSeconds }, "the axis it does not give is the grid's, as on the command line");
   assert.equal(own.preset, "smoke");
@@ -102,7 +105,7 @@ test("a sweep needs a preset or axes of its own, and a name, and without a prese
 });
 
 test("a preset must be one of the config's, and the words of the object's own prototype are not presets", () => {
-  assert.match(refusal({ preset: "enormous" }).message, /preset must be one of smoke, pilot, full, not "enormous"/);
+  assert.match(refusal({ preset: "enormous" }).message, /preset must be one of smoke, pilot, full, longterm, not "enormous"/);
   for (const preset of ["constructor", "__proto__", "toString", "hasOwnProperty", 4, ["smoke"], {}]) assert.equal(refusal({ preset }).field, "preset", String(preset));
   assert.equal(refusal({ preset: "x".repeat(5000) }).message.length < 120, true, "a long value is not quoted back whole");
 });
@@ -227,6 +230,7 @@ test("a page is told what it may offer: the presets as they will run, the grid, 
   assert.deepEqual(o.presets[0], { name: "smoke", seeds: 2, generations: 5, axes: { killerGain: [0, 1], meanPartnershipSeconds: [15, 240] } });
   assert.deepEqual(o.presets[1], { name: "pilot", seeds: 10, generations: 100, axes: { killerGain: [0, 0.05, 1], meanPartnershipSeconds: [15, 240] } }, "the pilot's values, written out");
   assert.deepEqual(o.presets[2].axes, o.grid, "the full preset runs the whole grid");
+  assert.deepEqual(o.presets[3], { name: "longterm", seeds: 10, generations: 100, axes: { killerGain: [0, 1], meanPartnershipSeconds: [2400] } }, "the long-term preset's values, written out");
   assert.deepEqual(o.limits, { nameLength: 40, maxSeeds: 100, maxGenerations: 1000, maxAxisValues: 9, maxTotalGenerations: 300000 });
   assert.deepEqual([o.cores, o.defaultProcs], [8, 6]);
   assert.equal(new RegExp(o.namePattern).test("pilot-2"), true);

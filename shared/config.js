@@ -179,6 +179,10 @@ export const EXPERIMENT = deepFreeze({
       smoke: { axes: "corners", seeds: 2, generations: 5 },
       pilot: { axes: { killerGain: [0, 0.05, 1], meanPartnershipSeconds: [15, 240] }, seeds: 10, generations: 100 },
       full: { axes: "grid", seeds: 30, generations: 200 },
+      // A kill gaining nothing (0) and the plain game (1), with partnerships ten times as long as the grid's longest: a pair's first
+      // separation is then 1,200 s away on average, four generations (a pair that is there for a whole generation is separated in it
+      // with a chance of about 22%).
+      longterm: { axes: { killerGain: [0, 1], meanPartnershipSeconds: [2400] }, seeds: 10, generations: 100 },
     },
   },
 

@@ -12,7 +12,7 @@ import { defaultProcs, lengthText, planSweep, runSweep, simulationPart } from ".
 
 const USAGE = `Usage: lab <command> [options]
 
-  sweep   --preset smoke|pilot|full   Run a sweep, or resume it where it stopped (same --name, same config)
+  sweep   --preset ${Object.keys(EXPERIMENT.sweep.presets).join("|")}   Run a sweep, or resume it where it stopped (same --name, same config)
           [--name NAME] [--db FILE] [--procs N] [--seeds N] [--generations N]
           [--killer-gain 0,0.5,1] [--mean-partnership 15,60,240]   (own axes instead of the preset's; "inf" = never)
   status  [--name NAME] [--db FILE]   Progress of every sweep, or of one

@@ -69,9 +69,10 @@ test("the runner tells the admin what it may be asked for: the presets as they r
     assert.deepEqual(res.data.live, EXPERIMENT.live, "and how often to ask again, as the results do");
     assert.deepEqual([res.data.state, res.data.sweep, res.data.external, res.data.last, res.data.log], ["idle", null, null, null, []]);
     const o = res.data.options;
-    assert.deepEqual(o.presets.map((p) => p.name), ["smoke", "pilot", "full"]);
+    assert.deepEqual(o.presets.map((p) => p.name), ["smoke", "pilot", "full", "longterm"]);
     assert.deepEqual(o.presets[0], { name: "smoke", seeds: 2, generations: 5, axes: { killerGain: [0, 1], meanPartnershipSeconds: [15, 240] } });
     assert.deepEqual(o.presets[1], { name: "pilot", seeds: 10, generations: 100, axes: { killerGain: [0, 0.05, 1], meanPartnershipSeconds: [15, 240] } });
+    assert.deepEqual(o.presets[3], { name: "longterm", seeds: 10, generations: 100, axes: { killerGain: [0, 1], meanPartnershipSeconds: [2400] } });
     assert.deepEqual(o.grid, { killerGain: EXPERIMENT.sweep.grid.killerGain, meanPartnershipSeconds: EXPERIMENT.sweep.grid.meanPartnershipSeconds });
     assert.deepEqual(o.limits, { nameLength: 40, maxSeeds: 100, maxGenerations: 1000, maxAxisValues: 9, maxTotalGenerations: 300000 });
     assert.equal(o.cores, os.availableParallelism());
@@ -115,7 +116,7 @@ test("a request that is not acceptable is refused with the reason and the field,
       assert.match(res.data.error, message);
     };
     await refused({}, "preset", /preset, or axes of your own/);
-    await refused({ preset: "huge" }, "preset", /one of smoke, pilot, full/);
+    await refused({ preset: "huge" }, "preset", /one of smoke, pilot, full, longterm/);
     await refused({ preset: "smoke", seeds: 101 }, "seeds", /at most 100 from the website \(the command line has no such limit\)/);
     await refused({ preset: "smoke", generations: 0 }, "generations", /whole number/);
     await refused({ preset: "smoke", name: "../etc" }, "name", /start with a letter or a digit/);
