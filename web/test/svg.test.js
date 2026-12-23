@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { attrsOf, circle, escapeXml, group, hatch, line, path, polyline, rect, sceneTexts, text, toSvgString } from "../src/lab/svg.js";
+import { attrsOf, circle, escapeXml, group, hatch, line, path, polyline, rect, sceneTexts, text, toSvgString, withHeading } from "../src/lab/svg.js";
+import { textWidth } from "../src/lab/scale.js";
 import { THEME } from "../src/lab/palette.js";
 import { wellFormed } from "./xml.js";
 
@@ -87,4 +88,42 @@ test("a group's tooltip is in the file, as the group's first child", () => {
   const file = toSvgString({ width: 10, height: 10, items: [group([rect(0, 0, 5, 5, { fill: "#fff" })], { title: "the tip & more" })] });
   assert.match(file, /<g><title>the tip &amp; more<\/title><rect /);
   wellFormed(file);
+});
+
+test("a heading above a chart goes on to more lines where the chart is too narrow for it, and no line of it is wider than the chart", () => {
+  const title = "Strategy shares: mean share of each strategy over the last 250 of 1000 generations";
+  const subtitle = "share of the population. Each cell is cut into a band for each strategy, as tall as its mean share over the seeds that have finished. The intervals over seeds are in the table.";
+  for (const width of [654, 500, 320]) {
+    const scene = { width, height: 100, heading: { title, subtitle }, items: [] };
+    const titled = withHeading(scene);
+    const lines = titled.items.filter((i) => i.t === "text");
+    const titleLines = lines.filter((l) => l.size === 15);
+    const subLines = lines.filter((l) => l.size === 11.5);
+    assert.equal(titleLines.map((l) => l.text).join(" "), title);
+    assert.equal(subLines.map((l) => l.text).join(" "), subtitle);
+    for (const l of titleLines) assert.ok(l.x + textWidth(l.text, 15, 700) <= width - 16 + 1e-9, `${width} px: "${l.text}" runs past the right margin`);
+    for (const l of subLines) assert.ok(l.x + textWidth(l.text, 11.5, 400) <= width - 16 + 1e-9, `${width} px: "${l.text}" runs past the right margin`);
+    // textWidth is an estimate: a bold title measured up to 7% wider in a browser (the page's font) than it says, so a line is kept short of the margin by that much
+    for (const l of titleLines) assert.ok(l.x + textWidth(l.text, 15, 700) * 1.07 <= width - 16 + 1e-9, `${width} px: "${l.text}" would run past the right margin if it were 7% wider than estimated`);
+    assert.ok(titled.height > scene.height, "and the chart is moved down by as much as the heading takes");
+    assert.equal(titled.height - scene.height, titled.items.at(-1).dy);
+  }
+  assert.equal(withHeading({ width: 654, height: 1, heading: { title, subtitle }, items: [] }).items.filter((i) => i.t === "text" && i.size === 15).length, 2, "a title of 82 characters takes two lines on a scene of 654 px");
+  assert.equal(withHeading({ width: 1400, height: 1, heading: { title, subtitle }, items: [] }).items.filter((i) => i.t === "text" && i.size === 15).length, 1, "and one on a wide one");
+});
+
+test("at every width of chart, a heading keeps both its margins and the estimate's error from the edge, and starts at the left margin", () => {
+  const title = "Strategy shares: mean share of each strategy over the last 250 of 1000 generations";
+  const subtitle = "share of the population. Each cell is cut into a band for each strategy, as tall as its mean share over the seeds that have finished. The intervals over seeds are in the table.";
+  for (let width = 200; width <= 1100; width++) {
+    const lines = withHeading({ width, height: 1, heading: { title, subtitle }, items: [] }).items.filter((i) => i.t === "text");
+    assert.ok(lines.length >= 2, `${width} px: the title and the subtitle are both there`);
+    if (textWidth(title, 15, 700) * 1.12 <= width - 32) assert.equal(lines.filter((l) => l.size === 15).length, 1, `${width} px: a title with 12% to spare between the margins is not put on two lines`);
+    for (const l of lines) {
+      const bold = l.size === 15;
+      assert.equal(l.x, 16, `${width} px: "${l.text}" starts at the left margin`);
+      const reach = l.x + textWidth(l.text, l.size, bold ? 700 : 400) * (bold ? 1.07 : 1);
+      assert.ok(reach <= width - 16 + 1e-9, `${width} px: "${l.text}" reaches ${reach.toFixed(1)}, past the right margin at ${width - 16}`);
+    }
+  }
 });

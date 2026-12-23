@@ -9,7 +9,7 @@
 // Any item can have a `title`, which is its tooltip. A scene's `defs` are hatch patterns: { id, color, gap, width, opacity }.
 
 import { THEME } from "./palette.js";
-import { wrapText } from "./scale.js";
+import { wrapToWidth } from "./scale.js";
 
 export const rect = (x, y, w, h, o = {}) => ({ t: "rect", x, y, w, h, ...o });
 export const line = (x1, y1, x2, y2, o = {}) => ({ t: "line", x1, y1, x2, y2, ...o });
@@ -147,6 +147,9 @@ export function sceneTexts(scene) {
   return out;
 }
 
+const HEADING_SIDE = 16; // the heading keeps this far from the left and right edges
+const HEADING_FILL = 0.9; // and a line is wrapped to this share of the room between them: `textWidth` is an estimate, measured up to 7% short for a bold title in the page's font, and more for a line of capitals and digits
+
 /**
  * A copy of the scene with its heading (`scene.heading`, { title, subtitle }) drawn above it, for a file. On the page the heading is
  * HTML beside the chart, so the scene itself has none.
@@ -154,15 +157,17 @@ export function sceneTexts(scene) {
 export function withHeading(scene) {
   const { title, subtitle } = scene.heading ?? {};
   if (!title) return scene;
-  const titleLines = wrapText(title, Math.floor((scene.width - 32) / 8));
-  const subLines = subtitle ? wrapText(subtitle, Math.floor((scene.width - 32) / 6.2)) : [];
+  // by the width the words take, so that a long title on a narrow chart goes on to a second line and is not cut off at the edge
+  const room = (scene.width - 2 * HEADING_SIDE) * HEADING_FILL;
+  const titleLines = wrapToWidth(title, room, 15, 700);
+  const subLines = subtitle ? wrapToWidth(subtitle, room, 11.5) : [];
   const shift = 16 + titleLines.length * 20 + subLines.length * 15 + 8;
   return {
     ...scene,
     height: scene.height + shift,
     items: [
-      ...titleLines.map((l, i) => text(16, 24 + i * 20, l, { size: 15, weight: 700 })),
-      ...subLines.map((l, i) => text(16, 24 + titleLines.length * 20 + i * 15 - 4, l, { size: 11.5, fill: THEME.dim })),
+      ...titleLines.map((l, i) => text(HEADING_SIDE, 24 + i * 20, l, { size: 15, weight: 700 })),
+      ...subLines.map((l, i) => text(HEADING_SIDE, 24 + titleLines.length * 20 + i * 15 - 4, l, { size: 11.5, fill: THEME.dim })),
       group(scene.items, { dy: shift }),
     ],
   };

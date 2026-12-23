@@ -348,6 +348,73 @@ test("with the boundary on, each cell says its margin, and the key says what the
   assert.match(sentences(heatmapScene({ summary: one, metric: "tftShare", showBoundary: true }).scene), /no crossing inside the grid/);
 });
 
+test("a grid with one value on an axis cannot have a boundary, and says so in either view, with each cell still saying its margin", () => {
+  const shapes = {
+    "one row": makeSummary({ gains: [0, 1], lengths: [2400], seeds: 3, finished: 3, partial: 0 }),
+    "one column": makeSummary({ gains: [0.5], lengths: [15, 240], seeds: 3, finished: 3, partial: 0 }),
+    "one cell": makeSummary({ gains: [1], lengths: [240], seeds: 3, finished: 3, partial: 0 }),
+  };
+  for (const [name, s] of Object.entries(shapes)) {
+    for (const options of [{ metric: "tftShare" }, { view: "shares" }]) {
+      const { scene, boundary } = heatmapScene({ summary: s, showBoundary: true, ...options });
+      const text = sentences(scene);
+      assert.match(text, /needs two values on each axis/, `${name}: ${options.view ?? options.metric}`);
+      assert.doesNotMatch(text, /four neighbouring|no crossing|interpolated/, name);
+      assert.equal(boundary.lines.length, 0, name);
+      assert.match(text, /predicted boundary: w equals its threshold/, "the key still says what the line would be");
+      assert.match(text, /margin: w minus its threshold, in each cell/);
+      assert.doesNotMatch(sentences(heatmapScene({ summary: s, ...options }).scene), /needs two values/, "and it says nothing of the sort while the boundary is off");
+    }
+  }
+  const margins = textsOf(groupFor(heatmapScene({ summary: shapes["one row"], metric: "tftShare", showBoundary: true }).scene, "0:2400")).filter((t) => t.startsWith("margin"));
+  assert.equal(margins.length, 1, "the cells of a single row say theirs");
+  // a grid of two by two keeps the notes it had
+  assert.doesNotMatch(sentences(heatmapScene({ summary: makeSummary({ gains: [0, 1], lengths: [15, 240] }), metric: "tftShare", showBoundary: true }).scene), /needs two values/);
+});
+
+test("a grid of one column, or of one cell, keeps all of its text inside the figure, by the width the words take", () => {
+  // the generous bound of the test below (0.6 em a letter) is wider than the words are: the longest line under the axis is 321 px in the page's
+  // font at 10.5 px, which textWidth puts at 356, and a grid of one column is 168 px wide, with 104 of margin on its left
+  const walk = (items) => items.flatMap((i) => (i.t === "g" ? walk(i.items) : [i]));
+  const reachByWidth = (t) => {
+    const size = t.size ?? 11;
+    const w = textWidth(t.text, size, t.weight ?? 400);
+    if (t.rotate) return { x0: t.x - size, x1: t.x + size, y0: t.y - w / 2, y1: t.y + w / 2 };
+    const x0 = t.anchor === "middle" ? t.x - w / 2 : t.anchor === "end" ? t.x - w : t.x;
+    return { x0, x1: x0 + w, y0: t.y - size, y1: t.y + 3 };
+  };
+  for (const s of [makeSummary({ gains: [1], lengths: [240] }), makeSummary({ gains: [0.5], lengths: [15, 60, 240] })]) {
+    for (const view of ["metric", "shares"]) {
+      for (const showBoundary of [false, true]) {
+        const { scene } = heatmapScene({ summary: s, metric: "tftShare", view, showBoundary, opened: ["0.5:15", "1:240"] });
+        for (const t of walk(scene.items).filter((i) => i.t === "text")) {
+          const r = reachByWidth(t);
+          const where = `${s.sweep.axes.meanPartnershipSeconds.length} rows ${view} boundary=${showBoundary}: "${t.text}" reaches x ${r.x0.toFixed(0)}..${r.x1.toFixed(0)}, y ${r.y0.toFixed(0)}..${r.y1.toFixed(0)} in ${scene.width} x ${scene.height}`;
+          assert.ok(r.x0 >= 0 && r.x1 <= scene.width, where);
+          assert.ok(r.y0 >= 0 && r.y1 <= scene.height, where);
+        }
+      }
+    }
+  }
+});
+
+test("a grid is never shorter than the title of its vertical axis, so that the title is not cut off: a row of one cell, or two rows of narrow ones, is made taller", () => {
+  const titleLength = textWidth("How long partnerships last", 13, 600);
+  const heights = {};
+  for (const [gains, lengths] of [[[0, 1], [2400]], [[1], [240]], [[0, 1], [15, 240]], [[0, 0.25, 0.5, 0.75, 1], [15, 240]], [[0, 0.2, 0.4, 0.6, 0.8, 1], [15, 240]], [[0, 0.5, 1], [15, 60, 240]]]) {
+    const { scene, cells } = heatmapScene({ summary: makeSummary({ gains, lengths }), metric: "tftShare" });
+    const rows = lengths.length;
+    const gridH = Math.max(...cells.map((c) => c.y + c.h)) - Math.min(...cells.map((c) => c.y));
+    const title = scene.items.find((i) => i.t === "text" && i.text === "How long partnerships last");
+    assert.ok(gridH >= titleLength + 24 - 1e-9, `${gains.length}x${rows}: a grid ${gridH} px tall has a title ${titleLength.toFixed(0)} px long`);
+    assert.ok(title.y - titleLength / 2 >= 16 - 1e-9 && title.y + titleLength / 2 <= 16 + gridH + 1e-9, "centred on the grid, and inside its height");
+    heights[`${gains.length}x${rows}`] = gridH / rows;
+  }
+  assert.ok(heights["2x1"] > 112 && heights["1x1"] > 112, "a single row is taller than a cell of a larger grid is");
+  assert.equal(heights["2x2"], 112, "a grid that was tall enough is as it was");
+  assert.equal(heights["3x3"], 112);
+});
+
 test("a partnership length of never is a row like any other", () => {
   const s = makeSummary({ lengths: [15, 240, Infinity] });
   assert.equal(s.sweep.axes.meanPartnershipSeconds[2], "never");
@@ -370,6 +437,8 @@ test("everything drawn is inside the scene, the key under a small grid and its l
   const grids = [
     makeSummary({ gains: [0, 1], lengths: [15, 240] }),
     makeSummary({ gains: [0, 1], lengths: [15, 240], skip: (g, l) => g === 1 && l === 240 }),
+    makeSummary({ gains: [0, 1], lengths: [2400] }), // one row: shorter than the title of its vertical axis is long
+    makeSummary({ gains: [0, 0.2, 0.4, 0.6, 0.8, 1], lengths: [15, 240] }), // narrow cells, two rows
     summary,
     makeSummary({ gains: [0, 0.25, 0.5, 0.75, 1], lengths: [15, 30, 60, 120, 240] }),
     makeSummary({ gains: [0, 0.5, 1], lengths: [15, 60, Infinity] }),

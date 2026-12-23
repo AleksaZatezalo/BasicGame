@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { clamp, formatDuration, formatMetric, formatPercent, formatSeconds, formatSigned, formatValue, niceCeil, niceStep, niceTicks, scaleLinear, wholeTicks, wrapText } from "../src/lab/scale.js";
+import { clamp, formatDuration, formatMetric, formatPercent, formatSeconds, formatSigned, formatValue, niceCeil, niceStep, niceTicks, scaleLinear, textWidth, wholeTicks, wrapText, wrapToWidth } from "../src/lab/scale.js";
 
 test("a linear scale maps the domain onto the range, either way up", () => {
   const f = scaleLinear(0, 1, 100, 300);
@@ -75,6 +75,25 @@ test("lengths of time", () => {
   assert.deepEqual([15, 240, 7.46, "never", Infinity, null].map(formatSeconds), ["15 s", "240 s", "7.5 s", "never", "never", "–"]);
   assert.deepEqual([3, 45, 89, 90, 600, 5399, 5400, 86400, 129599, 129600, 400000].map(formatDuration), ["3 s", "45 s", "89 s", "1.5 min", "10.0 min", "90.0 min", "1.5 h", "24.0 h", "36.0 h", "1.5 days", "4.6 days"]);
   assert.deepEqual([null, NaN, Infinity].map(formatDuration), ["–", "–", "–"]);
+});
+
+test("text can be wrapped to the width it takes, at spaces, with no line wider than the room unless a word is", () => {
+  const sentence = "Strategy shares: mean share of each strategy over the last 2 of 8 generations";
+  for (const [room, size, weight] of [[622, 15, 700], [400, 15, 700], [260, 11.5, 400], [140, 11, 400]]) {
+    const lines = wrapToWidth(sentence, room, size, weight);
+    assert.equal(lines.join(" "), sentence, "nothing is lost or changed");
+    for (const line of lines) assert.ok(textWidth(line, size, weight) <= room || !line.includes(" "), `"${line}" is ${textWidth(line, size, weight).toFixed(0)} px in a room of ${room}`);
+    for (let i = 1; i < lines.length; i++) assert.ok(textWidth(`${lines[i - 1]} ${lines[i].split(" ")[0]}`, size, weight) > room, `a word of "${lines[i]}" would have fitted on the line before`);
+  }
+  assert.equal(wrapToWidth(sentence, 2000, 15, 700).length, 1, "a wide room needs one line");
+  assert.ok(wrapToWidth(sentence, 622, 15, 700).length > 1, "and a title of this length is too wide for a scene of 654 px, which is what this is for");
+  assert.deepEqual(wrapToWidth("a verylongwordthatstaysintact here", 30, 11), ["a", "verylongwordthatstaysintact", "here"]);
+  assert.deepEqual(wrapToWidth("verylongwordthatstaysintact here", 30, 11), ["verylongwordthatstaysintact", "here"], "a first word wider than the room is a line of its own, after no empty one");
+  assert.deepEqual(wrapToWidth(sentence, textWidth(sentence, 15, 700), 15, 700), [sentence], "a room exactly as wide as the text is wide enough");
+  assert.equal(wrapToWidth(sentence, textWidth(sentence, 15, 700) - 0.01, 15, 700).length, 2, "and one a little narrower is not");
+  assert.deepEqual(wrapToWidth("", 100), []);
+  assert.deepEqual(wrapToWidth("  spaced   out  ", 500), ["spaced out"]);
+  assert.ok(wrapToWidth(sentence, 300, 15, 700).length >= wrapToWidth(sentence, 300, 15, 400).length, "bold takes at least as many lines as regular");
 });
 
 test("text is wrapped at spaces", () => {

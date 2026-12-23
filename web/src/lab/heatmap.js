@@ -24,6 +24,8 @@ const BASELINE = "#ffffff";
 
 // the room round the grid for its axes and its key
 const MARGIN = { left: 104, top: 16, right: 214, bottom: 100 };
+const Y_TITLE = { text: "How long partnerships last", size: 13, weight: 600 }; // the vertical axis's title, centred on the grid, which is never shorter than it
+const Y_TITLE_ROOM = 12; // and the title keeps this far from each end of the grid
 const LANE = 15; // how far below the first row of labels under the grid a second one is
 const PAD = 6; // the room a cell keeps between its text and its edge
 const TURNED_MIN = 8; // the least size of text turned on its side, which is what a cell too narrow for its value has
@@ -53,7 +55,9 @@ export function gridLayout(summary) {
   const cols = gains.length;
   const rows = lengths.length;
   const cellW = clamp(Math.floor(620 / cols), 98, 168);
-  const cellH = clamp(Math.round(cellW * 0.68), 78, 112);
+  // a grid of one row, or of two narrow ones, would be shorter than the title of its vertical axis is long, which would run off the figure
+  const titleRoom = Math.ceil(textWidth(Y_TITLE.text, Y_TITLE.size, Y_TITLE.weight) + 2 * Y_TITLE_ROOM);
+  const cellH = Math.max(clamp(Math.round(cellW * 0.68), 78, 112), Math.ceil(titleRoom / rows));
   const { left, top } = MARGIN;
   const gridW = cols * cellW;
   const gridH = rows * cellH;
@@ -124,7 +128,7 @@ function axes({ gains, lengths, left, top, gridW, gridH, across, up }) {
   const shift = (lanes - 1) * LANE;
   items.push(text(left + gridW / 2, bottom + 44 + shift, "How much a killer gains", { size: 13, weight: 600, anchor: "middle" }));
   items.push(text(left + gridW / 2, bottom + 61 + shift, "killerGain: the share of a victim\u2019s mass that its killer receives", { size: 10.5, anchor: "middle", fill: THEME.dim }));
-  items.push(text(20, top + gridH / 2, "How long partnerships last", { size: 13, weight: 600, anchor: "middle", rotate: -90 }));
+  items.push(text(20, top + gridH / 2, Y_TITLE.text, { size: Y_TITLE.size, weight: Y_TITLE.weight, anchor: "middle", rotate: -90 }));
   items.push(text(36, top + gridH / 2, "configured mean, in seconds", { size: 10.5, anchor: "middle", rotate: -90, fill: THEME.dim }));
   const ticks = { x: gains.map((value, c) => ({ value, at: left + across.centres[c] })), y: lengths.map((value, r) => ({ value, at: at(r) })) };
   return { items, lanes, ticks };
@@ -183,7 +187,7 @@ function legend(items, summary, bx, top) {
 }
 
 /** What follows the colour bar or the strategies' colours in the key: how an unfinished cell looks, the boundary, and the axes' scales. Returns where it ends. */
-function keyNotes(items, { bx, ly, anyIncomplete, hatchId, showBoundary, squares, drawn, across, up }) {
+function keyNotes(items, { bx, ly, anyIncomplete, hatchId, showBoundary, squares, drawn, across, up, cols, rows }) {
   if (anyIncomplete) {
     items.push(rect(bx, ly - 10, 24, 14, { fill: THEME.panel3, stroke: "#ffffff", sw: 1.2, dash: "4 2", opacity: 0.9 }));
     items.push(rect(bx, ly - 10, 24, 14, { fill: `url(#${hatchId})` }));
@@ -196,7 +200,7 @@ function keyNotes(items, { bx, ly, anyIncomplete, hatchId, showBoundary, squares
     ly += 14 + 12 * 2;
     for (const [i, l] of wrapText("margin: w minus its threshold, in each cell", 24).entries()) items.push(text(bx, ly + i * 12, l, { size: 10.5, fill: THEME.dim }));
     ly += 14 + 12;
-    const note = squares === 0 ? "needs theory values in four neighbouring cells" : drawn.length === 0 ? "no crossing inside the grid" : "w and M are interpolated between the cells";
+    const note = cols < 2 || rows < 2 ? "needs two values on each axis" : squares === 0 ? "needs theory values in four neighbouring cells" : drawn.length === 0 ? "no crossing inside the grid" : "w and M are interpolated between the cells";
     const noteLines = wrapText(note, 24);
     noteLines.forEach((l, i) => items.push(text(bx, ly + i * 12, l, { size: 10, fill: THEME.muted, italic: true })));
     ly += 12 * noteLines.length;
@@ -361,7 +365,7 @@ export function heatmapScene({ summary, metric, view = "metric", showBoundary = 
     }
     ly += 8;
   }
-  ly = keyNotes(items, { bx, ly, anyIncomplete, hatchId, showBoundary, squares, drawn, across, up });
+  ly = keyNotes(items, { bx, ly, anyIncomplete, hatchId, showBoundary, squares, drawn, across, up, cols, rows });
   const height = Math.max(top + gridH + MARGIN.bottom + (labelled.lanes - 1) * LANE, ly + 12); // a small grid still has the whole key under its colour bar
 
   const scene = {

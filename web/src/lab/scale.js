@@ -88,6 +88,23 @@ export function textWidth(text, size = 11, weight = 400) {
   return em * size * (weight >= 600 ? 1.08 : 1);
 }
 
+/** Break text into lines that fit `maxWidth` pixels at a font size and weight (as `textWidth` judges), at spaces (a word wider than that stays whole). */
+export function wrapToWidth(text, maxWidth, size = 11, weight = 400) {
+  const lines = [];
+  let line = "";
+  for (const word of String(text).split(/\s+/).filter(Boolean)) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && textWidth(next, size, weight) > maxWidth) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
 /** Break text into lines of at most `max` characters, at spaces (a word longer than that stays whole). */
 export function wrapText(text, max) {
   const lines = [];
