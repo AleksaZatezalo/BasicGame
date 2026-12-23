@@ -34,6 +34,7 @@ npm start                               # then open http://localhost:3737/lab
 | The prediction | `experiments/src/theory.js` |
 | Statistics and summaries | `experiments/src/stats.js`, `aggregate.js` |
 | Sweeps and the results file | `experiments/src/sweep.js`, `worker.js`, `store.js`, `cli.js` |
+| Starting and stopping a sweep from the website | `experiments/src/request.js` (what a request may ask for), `runner.js` (the process that runs it), `lock.js` (one sweep at a time); `server/src/lab-runner.js` |
 | The read-only API | `server/src/lab.js` |
 | The dashboard | `web/src/pages/LabPage.jsx`, `web/src/lab/`, `web/src/components/lab/` |
 
@@ -352,6 +353,8 @@ Every number below is in `shared/config.js`. Changing one starts a new configura
 | `EXPERIMENT.live.activeSeconds` | 120 | a sweep that has stored nothing for this long is not running |
 
 #### Running a sweep from the website (`EXPERIMENT.control`)
+
+A sweep can also be started, watched and stopped from the `/lab` page by the arena's admin; everyone else sees only the results, which stay public and read-only. The server does not run the sweep: it starts `experiments/src/runner.js` as a process of its own, hands it the request it has already checked (the runner checks it again), and passes on what the runner reports, so the arena's game loop never waits on a simulation, and the runner and its workers run at a lower priority than the arena (`niceness`). One sweep runs at a time on a results file. A sweep, from the website or the command line, takes a lock file next to the results file (`<results file>.lock`, for example `data/lab.db.lock`) before it writes anything and removes it when it ends, and a second sweep, or the website, is told who holds it. A lock whose process has gone is taken over. A sweep started from the website stops when the server stops, and is taken up again by starting the same name (the page offers it): each run keeps what it has stored and only the generation in progress is lost. A sweep started on the command line can be stopped only there.
 
 These limits apply to a sweep started from the website, and the settings say how the process the server starts behaves. The command line has none of the limits. None of it changes what a run simulates, so none of it is part of a sweep's config or its hash.
 
