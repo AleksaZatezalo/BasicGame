@@ -208,6 +208,7 @@ test("a number typed into a box has to be written plainly: the page is stricter 
 
 test("a preset is offered with what it will run, and taking a sweep up again names it and the processes if valid", () => {
   assert.equal(presetLabel(options.presets[0]), "smoke (4 cells, 2 seeds, 5 generations)");
+  assert.equal(presetLabel(options.presets[1]), "pilot (6 cells, 10 seeds, 100 generations)");
   assert.equal(presetLabel(options.presets[2]), "full (25 cells, 30 seeds, 200 generations)");
   assert.deepEqual(resumeRequest("pilot", form({ procs: "3" }), options), { resume: "pilot", procs: 3 });
   assert.deepEqual(resumeRequest("pilot", form(), options), { resume: "pilot" });

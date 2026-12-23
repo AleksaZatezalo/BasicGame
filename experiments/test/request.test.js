@@ -55,7 +55,10 @@ test("what a request makes is the sweep the command line makes with the same cho
 test("anything the request says replaces what the preset would give", () => {
   const r = parse({ preset: "pilot", name: "pilot-2", seeds: 3, generations: 7, procs: 2 });
   assert.deepEqual([r.name, r.preset, r.seeds, r.generations, r.procs], ["pilot-2", "pilot", 3, 7, 2]);
-  assert.deepEqual([r.cells, r.runs, r.totalGenerations], [4, 12, 84]);
+  assert.deepEqual([r.cells, r.runs, r.totalGenerations], [6, 18, 126], "the pilot's six cells, 3 seeds, 7 generations");
+  const pilot = parse({ preset: "pilot" });
+  assert.deepEqual([pilot.cells, pilot.runs, pilot.totalGenerations], [6, 60, 6000]);
+  assert.deepEqual(pilot.axes, { killerGain: [0, 0.05, 1], meanPartnershipSeconds: [15, 240] });
   const own = parse({ preset: "smoke", axes: { killerGain: [0.5] } });
   assert.deepEqual(own.axes, { killerGain: [0.5], meanPartnershipSeconds: EXPERIMENT.sweep.grid.meanPartnershipSeconds }, "the axis it does not give is the grid's, as on the command line");
   assert.equal(own.preset, "smoke");
@@ -222,6 +225,7 @@ test("a page is told what it may offer: the presets as they will run, the grid, 
   const o = describeOptions({ cores: 8 });
   assert.deepEqual(o.presets.map((p) => p.name), Object.keys(EXPERIMENT.sweep.presets));
   assert.deepEqual(o.presets[0], { name: "smoke", seeds: 2, generations: 5, axes: { killerGain: [0, 1], meanPartnershipSeconds: [15, 240] } });
+  assert.deepEqual(o.presets[1], { name: "pilot", seeds: 10, generations: 100, axes: { killerGain: [0, 0.05, 1], meanPartnershipSeconds: [15, 240] } }, "the pilot's values, written out");
   assert.deepEqual(o.presets[2].axes, o.grid, "the full preset runs the whole grid");
   assert.deepEqual(o.limits, { nameLength: 40, maxSeeds: 100, maxGenerations: 1000, maxAxisValues: 9, maxTotalGenerations: 300000 });
   assert.deepEqual([o.cores, o.defaultProcs], [8, 6]);

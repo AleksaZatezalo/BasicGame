@@ -6,6 +6,7 @@ import { EXPERIMENT } from "@arena/shared";
 import { listSweeps, METRICS, sweepSummary } from "./aggregate.js";
 import { acquireLock, LockHeld } from "./lock.js";
 import { initialLabels } from "./population.js";
+import { axesText } from "./presets.js";
 import { defaultDbPath, openStore } from "./store.js";
 import { defaultProcs, lengthText, planSweep, runSweep, simulationPart } from "./sweep.js";
 
@@ -20,7 +21,7 @@ const USAGE = `Usage: lab <command> [options]
 
 The results are kept in a SQLite file of their own: --db, or $LAB_DB_PATH, or data/lab.db.
 Presets: ${Object.entries(EXPERIMENT.sweep.presets)
-  .map(([name, p]) => `${name} (${p.axes}, ${p.seeds} seeds, ${p.generations} generations)`)
+  .map(([name, p]) => `${name} (${axesText(p.axes)}, ${p.seeds} seeds, ${p.generations} generations)`)
   .join("; ")}.
 `;
 

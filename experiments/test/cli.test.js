@@ -24,6 +24,8 @@ test("with no command, or help, it says what it can do and what the presets are"
     assert.match(r.stdout, /sweep\s+--preset smoke\|pilot\|full/);
     assert.match(r.stdout, /smoke \(corners, 2 seeds, 5 generations\)/);
     assert.match(r.stdout, /full \(grid, 30 seeds, 200 generations\)/);
+    assert.match(r.stdout, /pilot \(killerGain \[0, 0\.05, 1\] x meanPartnershipSeconds \[15, 240\], 10 seeds, 100 generations\)/);
+    assert.doesNotMatch(r.stdout, /\[object Object\]/);
   }
   const unknown = await exec(["dance"]);
   assert.equal(unknown.code, 2);

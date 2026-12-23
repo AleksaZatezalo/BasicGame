@@ -22,7 +22,7 @@ npm run lab -- bench                    # time a few generations and estimate ho
 npm start                               # then open http://localhost:3737/lab
 ```
 
-`--preset pilot` (the four corners of the grid, 10 seeds, 50 generations) and `--preset full` (5 × 5 cells, 30 seeds, 200 generations) are the real ones. Stop a sweep with Ctrl-C and run the same command again to take it up where it stopped. The results are kept in `data/lab.db`, a file of their own (`LAB_DB_PATH` or `--db` to put it elsewhere), and the server reads the same file for the `/lab` page.
+`--preset pilot` (*g* in 0, 0.05 and 1 against *L* of 15 and 240 seconds: 6 cells, 10 seeds, 100 generations) and `--preset full` (5 × 5 cells, 30 seeds, 200 generations) are the real ones. Stop a sweep with Ctrl-C and run the same command again to take it up where it stopped. The results are kept in `data/lab.db`, a file of their own (`LAB_DB_PATH` or `--db` to put it elsewhere), and the server reads the same file for the `/lab` page.
 
 | Part of the model | Where it is |
 |---|---|
@@ -331,9 +331,10 @@ Every number below is in `shared/config.js`. Changing one starts a new configura
 | `EXPERIMENT.sweep.presets.smoke.axes` | "corners" | the first and last value of each axis |
 | `EXPERIMENT.sweep.presets.smoke.seeds` | 2 | seeds per cell |
 | `EXPERIMENT.sweep.presets.smoke.generations` | 5 | generations per run |
-| `EXPERIMENT.sweep.presets.pilot.axes` | "corners" | the first and last value of each axis |
+| `EXPERIMENT.sweep.presets.pilot.axes.killerGain` | [0, 0.05, 1] | the values of *g* that the pilot runs, written out, so that it can have values the grid does not (a preset's `axes` is "corners", "grid", or the values of each axis) |
+| `EXPERIMENT.sweep.presets.pilot.axes.meanPartnershipSeconds` | [15, 240] | the values of *L* that the pilot runs |
 | `EXPERIMENT.sweep.presets.pilot.seeds` | 10 | seeds per cell |
-| `EXPERIMENT.sweep.presets.pilot.generations` | 50 | generations per run |
+| `EXPERIMENT.sweep.presets.pilot.generations` | 100 | generations per run |
 | `EXPERIMENT.sweep.presets.full.axes` | "grid" | every value of each axis |
 | `EXPERIMENT.sweep.presets.full.seeds` | 30 | seeds per cell |
 | `EXPERIMENT.sweep.presets.full.generations` | 200 | generations per run |

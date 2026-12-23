@@ -224,7 +224,7 @@ The game is also a lab. [`experiments/`](experiments) puts five strategies in a 
 
 ```bash
 npm run lab -- sweep --preset smoke      # 8 short runs: a check that the pipeline works, not a result
-npm run lab -- sweep --preset pilot      # the four corners of the grid, 10 seeds, 50 generations
+npm run lab -- sweep --preset pilot      # 3 x 2 cells (killerGain 0, 0.05, 1; partnerships 15 and 240 s), 10 seeds, 100 generations
 npm run lab -- sweep --preset full       # 5 x 5 cells, 30 seeds, 200 generations
 npm run lab -- status                    # how far each sweep has got
 npm run lab -- report --format table     # every cell's numbers (or --format json, csv)

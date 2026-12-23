@@ -71,6 +71,7 @@ test("the runner tells the admin what it may be asked for: the presets as they r
     const o = res.data.options;
     assert.deepEqual(o.presets.map((p) => p.name), ["smoke", "pilot", "full"]);
     assert.deepEqual(o.presets[0], { name: "smoke", seeds: 2, generations: 5, axes: { killerGain: [0, 1], meanPartnershipSeconds: [15, 240] } });
+    assert.deepEqual(o.presets[1], { name: "pilot", seeds: 10, generations: 100, axes: { killerGain: [0, 0.05, 1], meanPartnershipSeconds: [15, 240] } });
     assert.deepEqual(o.grid, { killerGain: EXPERIMENT.sweep.grid.killerGain, meanPartnershipSeconds: EXPERIMENT.sweep.grid.meanPartnershipSeconds });
     assert.deepEqual(o.limits, { nameLength: 40, maxSeeds: 100, maxGenerations: 1000, maxAxisValues: 9, maxTotalGenerations: 300000 });
     assert.equal(o.cores, os.availableParallelism());

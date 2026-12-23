@@ -38,8 +38,10 @@ test("the presets are the three the experiment names", () => {
   assert.deepEqual([smoke.config.seeds, smoke.config.generations, smoke.runs.length], [2, 5, 2 * 2 * 2]);
 
   const pilot = planSweep({ preset: "pilot" });
-  assert.deepEqual(pilot.config.axes, smoke.config.axes);
-  assert.deepEqual([pilot.config.seeds, pilot.config.generations, pilot.runs.length], [10, 50, 40]);
+  assert.deepEqual(pilot.config.axes, { killerGain: [0, 0.05, 1], meanPartnershipSeconds: [15, 240] }, "3 x 2: the values the pilot writes out");
+  assert.deepEqual([pilot.config.seeds, pilot.config.generations, pilot.runs.length], [10, 100, 3 * 2 * 10]);
+  assert.equal(pilot.runs.reduce((all, r) => all + r.generations, 0), 6000, "6 cells x 10 seeds x 100 generations");
+  assert.deepEqual([...new Set(pilot.runs.map((r) => `${r.killerGain}|${r.meanPartnership}`))].sort(), ["0.05|15", "0.05|240", "0|15", "0|240", "1|15", "1|240"]);
 
   const full = planSweep({ preset: "full" });
   assert.deepEqual(full.config.axes, { killerGain: [0, 0.25, 0.5, 0.75, 1], meanPartnershipSeconds: [15, 30, 60, 120, 240] });

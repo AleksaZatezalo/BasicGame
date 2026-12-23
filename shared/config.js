@@ -173,10 +173,11 @@ export const EXPERIMENT = deepFreeze({
       killerGain: [0, 0.25, 0.5, 0.75, 1],
       meanPartnershipSeconds: [15, 30, 60, 120, 240],
     },
-    // "corners" uses the first and last value of each axis, "grid" uses them all.
+    // A preset's axes are "corners" (the first and last value of each axis of the grid), "grid" (all of them), or the values of
+    // each axis, written out.
     presets: {
       smoke: { axes: "corners", seeds: 2, generations: 5 },
-      pilot: { axes: "corners", seeds: 10, generations: 50 },
+      pilot: { axes: { killerGain: [0, 0.05, 1], meanPartnershipSeconds: [15, 240] }, seeds: 10, generations: 100 },
       full: { axes: "grid", seeds: 30, generations: 200 },
     },
   },
