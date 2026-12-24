@@ -6,8 +6,9 @@
 import { fork } from "node:child_process";
 import { CONFIG, EXPERIMENT } from "@arena/shared";
 import { engineConfigFor, strategiesToArray } from "./evolution.js";
-import { initialLabels } from "./population.js";
+import { labelsForShares } from "./population.js";
 import { defaultProcs, presetAxes } from "./presets.js";
+import { applySettings } from "./settings.js";
 import { gitInfo, hashOf } from "./store.js";
 
 export { defaultProcs, presetAxes };
@@ -18,17 +19,18 @@ export const SCHEMA = 1;
 
 const plain = (value) => JSON.parse(JSON.stringify(value, (k, v) => (typeof v === "number" && !Number.isFinite(v) ? `${v}` : v)), (k, v) => (v === "Infinity" ? Infinity : v === "-Infinity" ? -Infinity : v));
 
-/** The part of EXPERIMENT that decides what a run does: the rest only says how results are read, shown and requested. */
+/** The part of EXPERIMENT that decides what a run does: the rest only says how results are read, shown and requested (and what the settings' defaults are). */
 export function simulationPart(experiment = EXPERIMENT) {
-  const { stats, sweep, live, control, strategies, ...rest } = experiment;
+  const { stats, sweep, live, control, settings, strategies, ...rest } = experiment;
   return { ...plain(rest), strategies: strategiesToArray(plain(strategies)) };
 }
 
 /**
  * The plan for a sweep: its axes, seeds and generations from a preset (with any of them overridden), and every run it
- * needs. Seeds are 1..seeds. `axes` overrides the grid with { killerGain: [...], meanPartnershipSeconds: [...] }.
+ * needs. Seeds are 1..seeds. `axes` overrides the grid with { killerGain: [...], meanPartnershipSeconds: [...] }, and `settings`
+ * the defaults of { killing, startingShares, giftBenefit } (settings.js) for every cell.
  */
-export function planSweep({ preset = null, name = preset, seeds = null, generations = null, axes = null, engine = CONFIG, experiment = EXPERIMENT } = {}) {
+export function planSweep({ preset = null, name = preset, seeds = null, generations = null, axes = null, settings = null, engine = CONFIG, experiment = EXPERIMENT } = {}) {
   const p = preset === null ? null : Object.hasOwn(experiment.sweep.presets, preset) ? experiment.sweep.presets[preset] : null;
   if (preset !== null && !p) throw new Error(`no preset called ${preset}: the presets are ${Object.keys(experiment.sweep.presets).join(", ")}`);
   const chosen = axes ?? (p ? presetAxes(preset, experiment) : null);
@@ -39,8 +41,12 @@ export function planSweep({ preset = null, name = preset, seeds = null, generati
   if (!Number.isInteger(nGenerations) || nGenerations < 1) throw new Error("a sweep needs at least one generation");
   if (!name) throw new Error("a sweep needs a name");
 
-  const sim = simulationPart(experiment);
-  const config = { schema: SCHEMA, preset, axes: chosen, seeds: nSeeds, generations: nGenerations, engine: plain(engine), experiment: sim };
+  const applied = applySettings(settings, engine, experiment);
+  const sim = simulationPart(applied.experiment);
+  const rules = plain(applied.engine);
+  const own = applied.isDefault ? {} : { settings: applied.settings }; // the defaults are not written, so that they hash as they always have
+  const labels = labelsForShares(sim.population, applied.settings.startingShares.map((s) => s.share));
+  const config = { schema: SCHEMA, preset, axes: chosen, seeds: nSeeds, generations: nGenerations, engine: rules, experiment: sim, ...own };
   const runs = [];
   for (let seed = 1; seed <= nSeeds; seed++) {
     for (const meanPartnershipSeconds of chosen.meanPartnershipSeconds) {
@@ -50,8 +56,8 @@ export function planSweep({ preset = null, name = preset, seeds = null, generati
           meanPartnership: meanPartnershipSeconds,
           seed,
           generations: nGenerations,
-          labels: initialLabels(sim.population, sim.strategies.length),
-          config: { killerGain, meanPartnershipSeconds, generations: nGenerations, engine: engineConfigFor({ killerGain, meanPartnershipSeconds }, plain(engine)), experiment: sim },
+          labels: [...labels],
+          config: { killerGain, meanPartnershipSeconds, generations: nGenerations, engine: engineConfigFor({ killerGain, meanPartnershipSeconds }, rules), experiment: sim, ...own },
         });
       }
     }

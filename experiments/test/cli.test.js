@@ -202,3 +202,21 @@ test("a report says what its brackets are: a 95% bootstrap interval from five se
   assert.ok(column > 0);
   assert.deepEqual(csv.slice(1).map((line) => line.split(",")[column]), ["bootstrap", "range"]);
 });
+
+test("the settings of a sweep can be given, are reported, and sweeps can be put side by side", async () => {
+  const file = path.join(dir, "settings.db");
+  const common = ["--killer-gain", "0", "--mean-partnership", "2400", "--seeds", "2", "--generations", "1", "--procs", "2", "--db", file];
+  const ran = await exec(["sweep", "--name", "a", "--killing", "off", "--gift-benefit", "48", "--starting-shares", "ALLC=45,ALLD=45,TFT=10", ...common]);
+  assert.equal(ran.code, 0, ran.stderr);
+  const report = await exec(["report", "--name", "a", "--db", file]);
+  assert.match(report.stdout, /settings: killing off, starting shares ALLC 45%, ALLD 45%, TFT 10%, gift benefit 48/);
+  assert.match(report.stdout, /neutral baseline 0\.333/);
+  const out = path.join(dir, "side");
+  const compared = await exec(["compare", "--names", "a", "--out", out, "--db", file]);
+  assert.equal(compared.code, 0, compared.stderr);
+  for (const end of [".svg", "-seeds.csv", "-pairs.csv"]) assert.ok(fs.existsSync(`${out}${end}`), end);
+
+  assert.match((await exec(["sweep", "--name", "b", "--killing", ...common])).stderr, /--killing must be on or off/);
+  assert.match((await exec(["sweep", "--name", "b", "--gift-benefit", "lots", ...common])).stderr, /--gift-benefit must be a number/);
+  assert.match((await exec(["sweep", "--name", "b", "--starting-shares", "TFT", ...common])).stderr, /--starting-shares must be like/);
+});

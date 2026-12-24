@@ -12,6 +12,8 @@ export default function RunDetails({ sweep }) {
     ['Generations for each seed', sweep.generations],
     ['Players in a generation', sweep.population],
     ['Strategies', sweep.strategies.join(', ')],
+    ['Killing', sweep.settings?.killing === false ? 'off: no strategy eats anyone' : 'on'],
+    ['Starting shares', sweep.settings ? sweep.settings.startingShares.map((s) => `${s.name} ${Number((100 * s.share).toFixed(1))}%`).join(', ') : 'equal'],
     ['Seconds in a generation', sweep.generationSeconds],
     ['Seconds without an exchange that end a partnership', sweep.timeoutSeconds],
     ['Mutation rate', sweep.mutationRate],

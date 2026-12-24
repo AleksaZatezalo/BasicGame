@@ -2,11 +2,14 @@
 // The lab's command line:  node experiments/src/cli.js <command> [options]   (or: npm run lab -- <command> [options])
 
 import { fork } from "node:child_process";
+import fs from "node:fs";
 import { EXPERIMENT } from "@arena/shared";
 import { listSweeps, METRICS, sweepSummary } from "./aggregate.js";
+import { cellName, compareCells, compareSvg, OUTCOMES, pairedDifferences, pairsCsv, seedsCsv } from "./compare.js";
 import { acquireLock, LockHeld } from "./lock.js";
 import { initialLabels } from "./population.js";
 import { axesText } from "./presets.js";
+import { settingsText } from "./settings.js";
 import { defaultDbPath, openStore } from "./store.js";
 import { defaultProcs, lengthText, planSweep, runSweep, simulationPart } from "./sweep.js";
 
@@ -15,8 +18,10 @@ const USAGE = `Usage: lab <command> [options]
   sweep   --preset ${Object.keys(EXPERIMENT.sweep.presets).join("|")}   Run a sweep, or resume it where it stopped (same --name, same config)
           [--name NAME] [--db FILE] [--procs N] [--seeds N] [--generations N]
           [--killer-gain 0,0.5,1] [--mean-partnership 15,60,240]   (own axes instead of the preset's; "inf" = never)
+          [--killing on|off] [--starting-shares ALLC=45,ALLD=45,TFT=10] [--gift-benefit 24]   (settings of the whole sweep)
   status  [--name NAME] [--db FILE]   Progress of every sweep, or of one
   report  [--name NAME] [--db FILE] [--format table|json|csv]   Each cell's results
+  compare --names A,B,... --out PREFIX [--db FILE]   Cells of several sweeps seed by seed: PREFIX.svg, PREFIX-seeds.csv, PREFIX-pairs.csv
   bench   [--procs N] [--generations N]   Time a few generations in parallel and estimate how long the presets would take
 
 The results are kept in a SQLite file of their own: --db, or $LAB_DB_PATH, or data/lab.db.
@@ -45,6 +50,28 @@ const integer = (flags, name) => {
   return n;
 };
 const list = (text) => text.split(",").map((s) => (s.trim().toLowerCase() === "inf" ? Infinity : Number(s)));
+
+// The settings of a sweep that are given, and null if none is: the rest are the defaults.
+function settingsFrom(flags) {
+  const settings = {};
+  if (flags.killing !== undefined) {
+    if (flags.killing !== "on" && flags.killing !== "off") throw new Error(`--killing must be on or off, not ${flags.killing}`);
+    settings.killing = flags.killing === "on";
+  }
+  if (flags["gift-benefit"] !== undefined) {
+    const benefit = Number(flags["gift-benefit"]);
+    if (flags["gift-benefit"] === "true" || !(benefit > 0) || benefit === Infinity) throw new Error(`--gift-benefit must be a number above 0, not ${flags["gift-benefit"]}`);
+    settings.giftBenefit = benefit;
+  }
+  if (flags["starting-shares"] !== undefined) {
+    settings.startingShares = flags["starting-shares"].split(",").map((part) => {
+      const [, name, share] = /^\s*(\w+)=([\d.]+)\s*$/.exec(part) ?? [];
+      if (name === undefined) throw new Error(`--starting-shares must be like ALLC=45,ALLD=45,TFT=10, not ${flags["starting-shares"]}`);
+      return { name, share: Number(share) };
+    });
+  }
+  return Object.keys(settings).length > 0 ? settings : null;
+}
 
 const fmt = (x, digits = 3) => (x === null || x === undefined ? "–" : Number.isFinite(x) ? x.toFixed(digits) : String(x));
 const interval = (m, digits = 3) => (m ? `${fmt(m.mean ?? m.value, digits)} [${fmt(m.lo, digits)}, ${fmt(m.hi, digits)}]` : "–");
@@ -92,7 +119,7 @@ async function sweep(flags) {
           meanPartnershipSeconds: flags["mean-partnership"] ? list(flags["mean-partnership"]) : [...EXPERIMENT.sweep.grid.meanPartnershipSeconds],
         }
       : null;
-  const plan = planSweep({ preset: flags.preset ?? null, name: flags.name ?? flags.preset ?? null, seeds: integer(flags, "seeds"), generations: integer(flags, "generations"), axes });
+  const plan = planSweep({ preset: flags.preset ?? null, name: flags.name ?? flags.preset ?? null, seeds: integer(flags, "seeds"), generations: integer(flags, "generations"), axes, settings: settingsFrom(flags) });
   const procs = integer(flags, "procs") ?? defaultProcs();
   const dbPath = flags.db ?? defaultDbPath();
   // One sweep at a time on a results file, whether it was started here or from the website.
@@ -196,6 +223,7 @@ function report(flags) {
     for (const r of rows) console.log(Object.values(r).map((v) => (v === null ? "" : v)).join(","));
   } else {
     console.log(`${sweep.name}: ${sweep.axes.killerGain.length} x ${sweep.axes.meanPartnershipSeconds.length} cells, ${sweep.seeds} seeds, ${sweep.generations} generations, ${sweep.population} players, commit ${sweep.gitCommit.slice(0, 10)}${sweep.gitDirty ? "+" : ""}`);
+    if (sweep.config.settings) console.log(`settings: ${settingsText(sweep.settings)}`);
     console.log(`reciprocity survival = mean TFT share over the last ${summary.tailGenerations} of ${sweep.generations} generations${intervalClause(summary)}; neutral baseline ${fmt(summary.baseline)}`);
     console.log(
       table(summary.cells, [
@@ -216,6 +244,37 @@ function report(flags) {
   }
   store.close();
   return 0;
+}
+
+// Put the cells of several sweeps side by side, seed by seed.
+function compare(flags) {
+  if (!flags.names || flags.names === "true") throw new Error("compare needs --names, the sweeps to compare");
+  if (!flags.out || flags.out === "true") throw new Error("compare needs --out, the start of the names of the files to write");
+  const store = openStore(flags.db ?? defaultDbPath(), { readonly: true });
+  let cells;
+  try {
+    cells = compareCells(store, flags.names.split(",").map((s) => s.trim()));
+  } finally {
+    store.close();
+  }
+  const pairs = pairedDifferences(cells);
+  console.log(
+    table(cells, [
+      { head: "cell", get: cellName },
+      { head: "seeds", get: (c) => `${c.seeds.length}/${c.seedsPlanned}` },
+      ...Object.entries(OUTCOMES).flatMap(([k, { label }]) => [
+        { head: label, get: (c) => interval(c.outcomes[k].summary) },
+        { head: "baseline", get: (c) => fmt(c.outcomes[k].baseline) },
+        { head: "no selection", get: (c) => fmt(c.outcomes[k].drift) },
+      ]),
+    ]),
+  );
+  console.log("\nfirst less second, within each seed:");
+  console.log(table(pairs, [{ head: "first", get: (p) => cellName(p.a) }, { head: "second", get: (p) => cellName(p.b) }, { head: "seeds", get: (p) => p.seeds.length }, ...Object.entries(OUTCOMES).map(([k, { label }]) => ({ head: label, get: (p) => interval(p.outcomes[k].summary) }))]));
+  for (const [end, text] of [[".svg", compareSvg(cells)], ["-seeds.csv", seedsCsv(cells)], ["-pairs.csv", pairsCsv(pairs)]]) {
+    fs.writeFileSync(`${flags.out}${end}`, text);
+    console.log(`wrote ${flags.out}${end}`);
+  }
 }
 
 // Time generations in parallel, the way a sweep runs them, without storing anything.
@@ -309,6 +368,7 @@ try {
   if (command === "sweep") code = await sweep(flags);
   else if (command === "status") status(flags);
   else if (command === "report") code = report(flags);
+  else if (command === "compare") compare(flags);
   else if (command === "bench") code = await bench(flags);
   else {
     console.log(USAGE);

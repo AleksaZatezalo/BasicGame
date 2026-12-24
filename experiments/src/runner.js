@@ -41,7 +41,7 @@ function resolve(store, parsed, { engine, experiment }) {
   }
   if (!existing) throw new Refused(404, `There is no sweep called "${parsed.name}" to take up again.`);
   const c = existing.config;
-  const plan = planSweep({ preset: c.preset, name: existing.name, seeds: c.seeds, generations: c.generations, axes: c.axes, engine, experiment });
+  const plan = planSweep({ preset: c.preset, name: existing.name, seeds: c.seeds, generations: c.generations, axes: c.axes, settings: c.settings ?? null, engine, experiment });
   if (plan.hash !== existing.config_hash) {
     throw new Refused(409, `"${existing.name}" was made with other settings than the ones in use now (config ${existing.config_hash}; now ${plan.hash}), so it cannot be taken up again. Run a new sweep under another name.`);
   }

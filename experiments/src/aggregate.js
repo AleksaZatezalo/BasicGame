@@ -7,6 +7,7 @@
 
 import { EXPERIMENT } from "@arena/shared";
 import { END_REASONS } from "./metrics.js";
+import { settingsOf } from "./settings.js";
 import { bootstrapMean, bootstrapStatistic, mean, rngFor } from "./stats.js";
 import { addSums, continuationFrom, margin, sumRows, threshold } from "./theory.js";
 
@@ -48,6 +49,7 @@ function describe(row, { full = false } = {}) {
     generationSeconds: c.experiment.generationSeconds,
     timeoutSeconds: c.experiment.timeoutSeconds,
     mutationRate: c.experiment.mutationRate,
+    settings: settingsOf(c),
     rules: { benefit: c.engine.eject.giftBenefit, cost: c.engine.eject.giftCost },
     ...(full ? { config: c } : {}),
   };
@@ -147,6 +149,17 @@ function tailRuns(store, sweep, tail) {
     r.betrayerShare = betrayer < 0 ? null : r.shares[betrayer];
   }
   return [...runs.values()];
+}
+
+/**
+ * Every finished seed of every cell of a sweep on its own: { sweep, tail, runs }, each run with its cell, its seed and `shares`, each
+ * strategy's share of the population averaged over the tail. null if there is no such sweep.
+ */
+export function seedOutcomes(store, sweepRef, { tailFraction = EXPERIMENT.stats.tailFraction } = {}) {
+  const sweep = getSweep(store, sweepRef);
+  if (!sweep) return null;
+  const tail = tailLength(sweep.generations, tailFraction);
+  return { sweep, tail, runs: tailRuns(store, sweep, tail).sort((a, b) => a.seed - b.seed) };
 }
 
 // The headline shares keep the generator they have always had, so that a strategy's share and the metric of the same name are the same numbers.

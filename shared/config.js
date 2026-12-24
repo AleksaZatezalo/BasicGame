@@ -114,7 +114,14 @@ export const EXPERIMENT = deepFreeze({
     PREDATOR: { give: "never", kill: "anyone" },
   },
 
-  population: 100, // players per generation, equal shares of each strategy at the start
+  // The defaults of the settings that a sweep may change for all of its cells (experiments/src/settings.js). The third, giftBenefit,
+  // is a rule of the game, and its default is CONFIG.eject.giftBenefit.
+  settings: {
+    killing: true, // false: every strategy's kill is "never", and nothing else changes
+    startingShares: "equal", // every strategy above, in equal shares; a sweep may list some of them, with a share for each
+  },
+
+  population: 100, // players per generation
   generationSeconds: 300, // simulated seconds per generation, with no respawning
   mutationRate: 0.01, // chance that a child is born as a random OTHER strategy
 

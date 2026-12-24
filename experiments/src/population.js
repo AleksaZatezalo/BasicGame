@@ -11,6 +11,21 @@ export function initialLabels(population, strategyCount) {
   return labels.sort((a, b) => a - b);
 }
 
+/**
+ * The labels of a population that starts with these shares (one for each strategy, adding up to 1). When they don't come to whole
+ * players, the largest remainders get one more, the first strategy winning a tie; equal shares are initialLabels.
+ */
+export function labelsForShares(population, shares) {
+  const exact = shares.map((share) => Number((share * population).toFixed(9))); // so that 0.1 of 100 is 10, not a hair under
+  const counts = exact.map(Math.floor);
+  const byRemainder = exact.map((x, k) => ({ k, rest: x - counts[k] })).sort((a, b) => b.rest - a.rest || a.k - b.k);
+  const left = population - counts.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < left; i++) counts[byRemainder[i].k]++;
+  const none = counts.indexOf(0);
+  if (none >= 0) throw new Error(`a share of ${shares[none]} is not one player in ${population}`);
+  return counts.flatMap((n, k) => new Array(n).fill(k));
+}
+
 /** How many of each strategy: counts[k] for label k. */
 export function composition(labels, strategyCount) {
   const counts = new Array(strategyCount).fill(0);

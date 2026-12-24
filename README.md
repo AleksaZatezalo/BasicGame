@@ -229,6 +229,8 @@ npm run lab -- sweep --preset full       # 5 x 5 cells, 30 seeds, 200 generation
 npm run lab -- sweep --preset longterm   # 2 cells (killerGain 0 and 1, partnerships of 2,400 s), 10 seeds, 100 generations
 npm run lab -- status                    # how far each sweep has got
 npm run lab -- report --format table     # every cell's numbers (or --format json, csv)
+npm run lab -- sweep --name off --killing off --killer-gain 0 --mean-partnership 2400 --seeds 20 --generations 100   # settings of a whole sweep: --killing, --starting-shares, --gift-benefit
+npm run lab -- compare --names off,longterm --out data/off   # cells of several sweeps, seed by seed: a figure and two CSV files
 npm run lab -- bench                     # time a few generations here and estimate how long each preset takes
 npm start                                # then open http://localhost:3737/lab
 ```
@@ -316,7 +318,7 @@ npm install     # installs every workspace
 npm run dev     # API + live field on :3737 (auto-restart) and the React app on :5173 (hot reload)
 npm run build   # production build of the web app (web/dist)
 npm start       # one process serving UI, API and live field on http://localhost:3737
-npm test        # 580 tests, about 2 min: the engine, the experiment, sandbox, API, admin, game flow, docs, every example and the lab page's logic
+npm test        # 600 tests, about 2 min: the engine, the experiment, sandbox, API, admin, game flow, docs, every example and the lab page's logic
 npm run lab -- sweep --preset smoke   # the reciprocity experiment (see Experiments)
 ```
 
